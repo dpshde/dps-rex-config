@@ -598,6 +598,15 @@ local function findSpawn(id)
   return nil
 end
 
+local function sleepSeconds(sec)
+  if sec <= 0 then return end
+  if type(rex.sleep) == "function" then
+    rex.sleep(sec)
+  else
+    pcall(rex.exec, { "/bin/sleep", tostring(sec) }, { timeout = math.ceil(sec) + 2 })
+  end
+end
+
 local function waitForAgentReady(block_id, target_cmd, max_wait, settle)
   local step = 0.25
   local elapsed = 0
@@ -623,11 +632,11 @@ local function waitForAgentReady(block_id, target_cmd, max_wait, settle)
       end
     end
 
-    rex.sleep(step)
+    sleepSeconds(step)
     elapsed = elapsed + step
   end
   if settle > 0 then
-    rex.sleep(settle)
+    sleepSeconds(settle)
   end
 end
 
