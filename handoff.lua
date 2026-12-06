@@ -4,7 +4,8 @@
 -- `com.superlogical.terminal.format` + `blob_read` and bracketed-pastes it
 -- straight into another running agent pane — or a freshly spawned agent split —
 -- without auto-submitting, so you can type your prompt directly in the agent.
--- Zero external CLIs, no Atuin sync wait, works on local and remote hosts.
+-- Shows only agents you've used by default, with a "List all agents…" view
+-- that auto-installs any missing agent on first pick.
 
 local M = {}
 
@@ -36,19 +37,97 @@ M.KNOWN_AGENTS = {
 }
 
 M.DEFAULT_SPAWN = {
-  { id = "spawn:agy",          label = "Antigravity (agy)",     cmd = "agy" },
-  { id = "spawn:claude",       label = "Claude Code (claude)",  cmd = "claude" },
-  { id = "spawn:codex",        label = "Codex (codex)",         cmd = "codex" },
-  { id = "spawn:gemini",       label = "Gemini CLI (gemini)",   cmd = "gemini" },
-  { id = "spawn:opencode",     label = "OpenCode (opencode)",   cmd = "opencode" },
-  { id = "spawn:pi",           label = "Pi (pi)",               cmd = "pi" },
-  { id = "spawn:cursor-agent", label = "Cursor Agent",          cmd = "cursor-agent" },
-  { id = "spawn:aider",        label = "Aider (aider)",         cmd = "aider" },
-  { id = "spawn:amp",          label = "Amp (amp)",             cmd = "amp" },
-  { id = "spawn:goose",        label = "Goose (goose)",         cmd = "goose" },
-  { id = "spawn:droid",        label = "Droid (droid)",         cmd = "droid" },
-  { id = "spawn:copilot",      label = "Copilot (copilot)",     cmd = "copilot" },
-  { id = "spawn:grok",         label = "Grok (grok)",           cmd = "grok" },
+  {
+    id = "spawn:agy",
+    label = "Antigravity (agy)",
+    cmd = "agy",
+    state_dirs = { ".gemini/antigravity-cli" },
+    install = "curl -fsSL https://antigravity.google/install.sh | sh",
+  },
+  {
+    id = "spawn:claude",
+    label = "Claude Code (claude)",
+    cmd = "claude",
+    state_dirs = { ".claude" },
+    install = "curl -fsSL https://claude.ai/install.sh | bash",
+  },
+  {
+    id = "spawn:codex",
+    label = "Codex (codex)",
+    cmd = "codex",
+    state_dirs = { ".codex" },
+    install = "npm install -g @openai/codex",
+  },
+  {
+    id = "spawn:gemini",
+    label = "Gemini CLI (gemini)",
+    cmd = "gemini",
+    state_dirs = { ".gemini/settings.json", ".gemini/oauth_creds.json" },
+    install = "npm install -g @google/gemini-cli",
+  },
+  {
+    id = "spawn:opencode",
+    label = "OpenCode (opencode)",
+    cmd = "opencode",
+    state_dirs = { ".config/opencode", ".local/share/opencode" },
+    install = "curl -fsSL https://opencode.ai/install | bash",
+  },
+  {
+    id = "spawn:pi",
+    label = "Pi (pi)",
+    cmd = "pi",
+    state_dirs = { ".pi" },
+    install = "npm install -g @mariozechner/pi-coding-agent",
+  },
+  {
+    id = "spawn:cursor-agent",
+    label = "Cursor Agent",
+    cmd = "cursor-agent",
+    state_dirs = { ".cursor" },
+    install = "curl https://cursor.com/install -fsS | bash",
+  },
+  {
+    id = "spawn:aider",
+    label = "Aider (aider)",
+    cmd = "aider",
+    state_dirs = { ".aider.conf.yml", ".aider", ".aider-desk" },
+    install = "uv tool install aider-chat || pip install aider-chat",
+  },
+  {
+    id = "spawn:amp",
+    label = "Amp (amp)",
+    cmd = "amp",
+    state_dirs = { ".config/amp", ".local/share/amp" },
+    install = "curl -fsSL https://ampcode.com/install.sh | bash",
+  },
+  {
+    id = "spawn:goose",
+    label = "Goose (goose)",
+    cmd = "goose",
+    state_dirs = { ".config/goose" },
+    install = "brew install block-goose-cli",
+  },
+  {
+    id = "spawn:droid",
+    label = "Droid (droid)",
+    cmd = "droid",
+    state_dirs = { ".factory" },
+    install = "curl -fsSL https://app.factory.ai/cli | sh",
+  },
+  {
+    id = "spawn:copilot",
+    label = "Copilot (copilot)",
+    cmd = "copilot",
+    state_dirs = { ".copilot" },
+    install = "npm install -g @github/copilot",
+  },
+  {
+    id = "spawn:grok",
+    label = "Grok (grok)",
+    cmd = "grok",
+    state_dirs = { ".grok" },
+    install = "npm install -g @vibe-kit/grok-cli",
+  },
 }
 
 local cfg = {
@@ -57,6 +136,7 @@ local cfg = {
   max_lines = 200,
   auto_submit = false,
   spawn_wait_seconds = 6.0,
+  spawn_install_wait_seconds = 120.0,
   spawn_settle_seconds = 0.4,
   split_direction = "horizontal",
   split_side = "after",
@@ -64,9 +144,16 @@ local cfg = {
   spawn = M.DEFAULT_SPAWN,
 }
 
+local cached_probe = nil
+
 local function trim(s)
   if type(s) ~= "string" then return "" end
   return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function baseName(name)
+  if type(name) ~= "string" then return "" end
+  return (name:gsub("^%-", ""):match("([^/]+)$") or name):lower()
 end
 
 function M.pathFromPwd(pwd)
@@ -106,6 +193,24 @@ function M.spawnShellCommand(argv)
   return table.concat(parts, " ")
 end
 
+function M.installAndExecCommand(sp)
+  local argv = sp.argv and sp.argv() or { sp.cmd }
+  local exec_line = M.spawnShellCommand(argv)
+  if not sp.install or sp.install == "" or not sp.cmd or sp.cmd == "" then
+    return exec_line
+  end
+  local qcmd = M.shellQuote(sp.cmd)
+  local qlabel = M.shellQuote("Installing " .. (sp.label or sp.cmd) .. "...\n")
+  return table.concat({
+    "if ! command -v " .. qcmd .. " >/dev/null 2>&1; then",
+    "  printf '%s' " .. qlabel,
+    "  " .. sp.install .. " || exit 1",
+    '  export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+    "fi",
+    exec_line,
+  }, "\n")
+end
+
 function M.sanitizePaste(text)
   if type(text) ~= "string" then return "" end
   return (text:gsub("\27%[20[01]~", ""))
@@ -137,11 +242,6 @@ function M.trimScrollback(text, max_lines)
     kept[#kept + 1] = lines[i]
   end
   return table.concat(kept, "\n")
-end
-
-local function baseName(name)
-  if type(name) ~= "string" then return "" end
-  return (name:gsub("^%-", ""):match("([^/]+)$") or name):lower()
 end
 
 function M.detectAgent(proc, pstat)
@@ -212,12 +312,58 @@ function M.resolveCwd(proc, pwd)
   return nil
 end
 
-function M.buildPickerItems(panes, current_block_id, current_window_id, spawn_targets, home)
+function M.parseProbeOutput(stdout)
+  local installed, has_state = {}, {}
+  if type(stdout) ~= "string" then return { installed = installed, has_state = has_state } end
+  for line in (stdout .. "\n"):gmatch("(.-)\n") do
+    local kind, cmd = line:match("^(%w+):(.+)$")
+    if kind == "BIN" and cmd then
+      installed[cmd] = true
+    elseif kind == "STATE" and cmd then
+      has_state[cmd] = true
+    end
+  end
+  return { installed = installed, has_state = has_state }
+end
+
+function M.classifySpawnTargets(spawn_targets, probe, running_cmds, mru)
+  local installed = (probe and probe.installed) or {}
+  local has_state = (probe and probe.has_state) or {}
+  running_cmds = running_cmds or {}
+  mru = mru or {}
+
+  local used, fallback_installed = {}, {}
+  for _, sp in ipairs(spawn_targets or M.DEFAULT_SPAWN) do
+    local cmd = sp.cmd
+    local is_inst = installed[cmd] == true
+    local is_used = running_cmds[cmd] == true or mru[cmd] == true or (is_inst and has_state[cmd] == true)
+    if is_used then
+      used[#used + 1] = sp
+    elseif is_inst then
+      fallback_installed[#fallback_installed + 1] = sp
+    end
+  end
+
+  if #used == 0 then
+    used = fallback_installed
+  end
+  return { used = used, all = spawn_targets or M.DEFAULT_SPAWN }
+end
+
+function M.buildPickerItems(panes, current_block_id, current_window_id, spawn_targets, home, opts)
+  opts = opts or {}
+  local probe = opts.probe or { installed = {}, has_state = {} }
+  local mru = opts.mru or {}
   local same_agents, other_agents, other_panes = {}, {}, {}
+  local running_cmds = {}
 
   for _, p in ipairs(panes or {}) do
+    local info = M.detectAgent(p.proc, p.pstat)
+    if info.is_agent and info.cmd then
+      running_cmds[baseName(info.cmd)] = true
+    end
+
     if p.block_id ~= current_block_id then
-      local info = M.detectAgent(p.proc, p.pstat)
       local dir = M.shortenPath(M.resolveCwd(p.proc, p.pwd) or "", home)
       local same_win = current_window_id ~= nil and p.window_id == current_window_id
 
@@ -245,19 +391,49 @@ function M.buildPickerItems(panes, current_block_id, current_window_id, spawn_ta
     end
   end
 
+  local classified = M.classifySpawnTargets(spawn_targets, probe, running_cmds, mru)
   local items = {}
   for _, it in ipairs(same_agents) do items[#items + 1] = it end
   for _, it in ipairs(other_agents) do items[#items + 1] = it end
 
-  for _, sp in ipairs(spawn_targets or M.DEFAULT_SPAWN) do
+  for _, sp in ipairs(classified.used) do
+    local is_inst = probe.installed and probe.installed[sp.cmd]
     items[#items + 1] = {
       id = sp.id,
       title = "+ New " .. sp.label,
-      subtitle = "spawn split and paste context",
+      subtitle = (is_inst == false)
+        and "not installed · will install & paste context"
+        or "spawn split and paste context",
+    }
+  end
+
+  if #classified.all > #classified.used then
+    items[#items + 1] = {
+      id = "action:list_all",
+      title = "⋯ List all agents…",
+      subtitle = "show all " .. tostring(#classified.all) .. " agents · auto-installs missing ones",
     }
   end
 
   for _, it in ipairs(other_panes) do items[#items + 1] = it end
+  return items
+end
+
+function M.buildAllAgentsItems(spawn_targets, probe)
+  local installed = (probe and probe.installed) or {}
+  local items = {
+    { id = "action:back", title = "← Back", subtitle = "return to handoff picker" },
+  }
+  for _, sp in ipairs(spawn_targets or M.DEFAULT_SPAWN) do
+    local is_inst = installed[sp.cmd] == true
+    items[#items + 1] = {
+      id = sp.id,
+      title = (is_inst and "+ New " or "↓ Install & open ") .. sp.label,
+      subtitle = is_inst
+        and "installed · spawn split and paste context"
+        or ("not installed · runs " .. (sp.install or sp.cmd)),
+    }
+  end
   return items
 end
 
@@ -295,6 +471,65 @@ function M.formatPayload(meta, text, instruction)
 end
 
 -- Runtime helpers ------------------------------------------------------------
+
+local function mruPath()
+  local home = os.getenv("HOME") or ""
+  if home == "" then return nil end
+  return home .. "/.local/state/rex-handoff-used"
+end
+
+local function readMru()
+  local path = mruPath()
+  if not path then return {} end
+  local f = io.open(path, "r")
+  if not f then return {} end
+  local out = {}
+  for line in f:lines() do
+    local cmd = trim(line)
+    if cmd ~= "" then out[cmd] = true end
+  end
+  f:close()
+  return out
+end
+
+local function recordMru(cmd)
+  if type(cmd) ~= "string" or cmd == "" then return end
+  local path = mruPath()
+  if not path then return end
+  local existing = readMru()
+  if existing[cmd] then return end
+  existing[cmd] = true
+  pcall(rex.exec, { "/bin/mkdir", "-p", path:match("^(.+)/[^/]+$") or "." }, { timeout = 3 })
+  local f = io.open(path, "w")
+  if not f then return end
+  for k in pairs(existing) do
+    f:write(k .. "\n")
+  end
+  f:close()
+end
+
+local function probeAgents(spawn_targets, force)
+  if cached_probe and not force then return cached_probe end
+  local lines = {
+    'export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+  }
+  for _, sp in ipairs(spawn_targets or M.DEFAULT_SPAWN) do
+    if sp.cmd and sp.cmd ~= "" then
+      local qcmd = M.shellQuote(sp.cmd)
+      lines[#lines + 1] = "command -v " .. qcmd .. " >/dev/null 2>&1 && printf 'BIN:%s\\n' " .. qcmd
+      if type(sp.state_dirs) == "table" and #sp.state_dirs > 0 then
+        local checks = {}
+        for _, rel in ipairs(sp.state_dirs) do
+          checks[#checks + 1] = '[ -e "$HOME/' .. rel .. '" ]'
+        end
+        lines[#lines + 1] = "(" .. table.concat(checks, " || ") .. ") && printf 'STATE:%s\\n' " .. qcmd
+      end
+    end
+  end
+  local res = rex.exec({ "/bin/zsh", "-lc", table.concat(lines, "\n") }, { timeout = 5 })
+  cached_probe = M.parseProbeOutput(res and res.stdout or "")
+  return cached_probe
+end
 
 local function captureTail(block_id, max_bytes, max_lines)
   local probe, err = rex.block.call(TERMINAL, "format", {
@@ -363,9 +598,10 @@ local function findSpawn(id)
   return nil
 end
 
-local function waitForAgentReady(block_id, max_wait, settle)
-  local step = 0.2
+local function waitForAgentReady(block_id, target_cmd, max_wait, settle)
+  local step = 0.25
   local elapsed = 0
+  local want = baseName(target_cmd or "")
   while elapsed < max_wait do
     local pstat = rex.block.call(TERMINAL, "program_status", { block_id = block_id })
     if type(pstat) == "table" and type(pstat.records) == "table" and #pstat.records > 0 then
@@ -374,7 +610,8 @@ local function waitForAgentReady(block_id, max_wait, settle)
 
     local proc = rex.block.call(TERMINAL, "process", { block_id = block_id })
     local fg = type(proc) == "table" and type(proc.foreground) == "table" and baseName(proc.foreground.name) or ""
-    if fg ~= "" and fg ~= "zsh" and fg ~= "bash" and fg ~= "sh" and fg ~= "login" then
+    local matches = want ~= "" and (fg == want or M.KNOWN_AGENTS[fg] ~= nil)
+    if matches then
       local fmt = rex.block.call(TERMINAL, "format", {
         block_id = block_id,
         trim = true,
@@ -425,10 +662,13 @@ local function handoffAction(ctx, args)
   local src_cwd = M.resolveCwd(src_info.proc, src_info.pwd)
   local src_agent = M.detectAgent(src_info.proc, src_info.pstat)
 
+  local probe = probeAgents(cfg.spawn, false)
+  local mru = readMru()
+
   local target = args.target
   if type(target) ~= "string" or target == "" then
     local listed = rex.session.list_blocks{ session_id = ctx.session_id }
-    local panes = {}
+    local panes = { src_info }
     local current_window_id = nil
     for _, b in ipairs((listed and listed.blocks) or {}) do
       if b.block_id == ctx.block_id then
@@ -438,19 +678,44 @@ local function handoffAction(ctx, args)
       end
     end
 
-    local items = M.buildPickerItems(panes, ctx.block_id, current_window_id, cfg.spawn, home)
-    local picked, why = rex.ui.pick{
-      title = "Handoff Pane to Agent",
-      placeholder = "Pick a running agent pane or spawn a new one…",
-      items = items,
-    }
-    if not picked then
-      if why == "busy" then
-        error("handoff: Rex is already asking something else.", 0)
+    while true do
+      local items = M.buildPickerItems(panes, ctx.block_id, current_window_id, cfg.spawn, home, {
+        probe = probe,
+        mru = mru,
+      })
+      local picked, why = rex.ui.pick{
+        title = "Handoff Pane to Agent",
+        placeholder = "Pick a running agent pane or spawn one you use…",
+        items = items,
+      }
+      if not picked then
+        if why == "busy" then
+          error("handoff: Rex is already asking something else.", 0)
+        end
+        return
       end
-      return
+
+      if picked == "action:list_all" then
+        local all_picked, all_why = rex.ui.pick{
+          title = "All Agents",
+          placeholder = "Pick any agent (missing ones install automatically)…",
+          items = M.buildAllAgentsItems(cfg.spawn, probe),
+        }
+        if not all_picked then
+          if all_why == "busy" then
+            error("handoff: Rex is already asking something else.", 0)
+          end
+          return
+        end
+        if all_picked ~= "action:back" then
+          target = all_picked
+          break
+        end
+      else
+        target = picked
+        break
+      end
     end
-    target = picked
   end
 
   local payload = M.formatPayload({
@@ -463,8 +728,8 @@ local function handoffAction(ctx, args)
 
   local sp = findSpawn(target)
   if sp then
-    local argv = sp.argv and sp.argv() or { sp.cmd }
-    local cmd = M.spawnShellCommand(argv)
+    local needs_install = not (probe.installed and probe.installed[sp.cmd])
+    local cmd = M.installAndExecCommand(sp)
     local options = { command = { "/bin/zsh", "-lc", cmd } }
     if src_cwd and src_cwd ~= "" then options.cwd = src_cwd end
     local created, serr = rex.session.new_split{
@@ -482,13 +747,18 @@ local function handoffAction(ctx, args)
     if serr or type(created) ~= "table" then
       error("handoff: couldn't spawn " .. sp.label .. ": " .. tostring(serr or "failed"), 0)
     end
+    recordMru(sp.cmd)
+    if needs_install then
+      cached_probe = nil
+    end
     local new_block_id = created.block_ids and created.block_ids[1]
     if new_block_id then
       pcall(rex.session.focus_block, { block_id = new_block_id })
-      waitForAgentReady(new_block_id, cfg.spawn_wait_seconds, cfg.spawn_settle_seconds)
+      local wait_s = needs_install and cfg.spawn_install_wait_seconds or cfg.spawn_wait_seconds
+      waitForAgentReady(new_block_id, sp.cmd, wait_s, cfg.spawn_settle_seconds)
       writePayload(new_block_id, payload, submit)
     end
-    return { target = sp.id, block_id = new_block_id, bytes = #payload, submitted = submit }
+    return { target = sp.id, block_id = new_block_id, bytes = #payload, installed = needs_install, submitted = submit }
   end
 
   local dest_id = target:gsub("^block:", "")

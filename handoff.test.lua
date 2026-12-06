@@ -73,22 +73,39 @@ local det4 = handoff.detectAgent(
 )
 eq(det4, { is_agent = false, app = "zsh", state = nil, cmd = "zsh" }, "detectAgent leaves plain shell as non-agent")
 
--- buildPickerItems ordering: same-window agents -> other-window agents -> spawn -> other panes
+-- buildPickerItems ordering: same-window agents -> other-window agents -> used spawns -> list all -> other panes
+local spawn_sample = {
+  { id = "spawn:agy", label = "Antigravity (agy)", cmd = "agy", install = "curl agy" },
+  { id = "spawn:codex", label = "Codex (codex)", cmd = "codex", install = "npm install -g @openai/codex" },
+}
+local probe_sample = handoff.parseProbeOutput("BIN:agy\nSTATE:agy\n")
 local items = handoff.buildPickerItems({
   { block_id = "src", window_id = "w1", label = "shell", proc = { foreground = { name = "zsh", cwd = "/Users/dps/a" } } },
   { block_id = "other_shell", window_id = "w1", label = "logs", proc = { foreground = { name = "tail", cwd = "/Users/dps/a" } } },
   { block_id = "other_agent", window_id = "w2", label = "shell", proc = { foreground = { name = "claude", cwd = "/Users/dps/b" } } },
   { block_id = "same_agent", window_id = "w1", label = "shell", proc = { foreground = { name = "agy", cwd = "/Users/dps/a" } }, pstat = { records = { { app = "antigravity", state = "idle", owner = { name = "agy" } } } } },
-}, "src", "w1", {
-  { id = "spawn:agy", label = "Antigravity (agy)" },
-}, "/Users/dps")
+}, "src", "w1", spawn_sample, "/Users/dps", { probe = probe_sample })
 
-eq(#items, 4, "buildPickerItems excludes source block and includes spawn")
+eq(#items, 5, "buildPickerItems shows used spawns + list_all button")
 eq(items[1].id, "block:same_agent", "same-window agent comes first")
 eq(items[1].subtitle, "same window · idle · ~/a", "same-window agent subtitle")
 eq(items[2].id, "block:other_agent", "other-window agent comes second")
-eq(items[3].id, "spawn:agy", "spawn comes after agents")
-eq(items[4].id, "block:other_shell", "other terminal panes come last")
+eq(items[3].id, "spawn:agy", "used spawn comes after agents")
+eq(items[4].id, "action:list_all", "list_all button appears when hidden agents exist")
+eq(items[5].id, "block:other_shell", "other terminal panes come last")
+
+-- buildAllAgentsItems marks installed vs not installed
+local all_items = handoff.buildAllAgentsItems(spawn_sample, probe_sample)
+eq(#all_items, 3, "buildAllAgentsItems includes Back + all spawns")
+eq(all_items[1].id, "action:back", "first item is Back")
+eq(all_items[2].title, "+ New Antigravity (agy)", "installed agent shows + New")
+eq(all_items[3].title, "↓ Install & open Codex (codex)", "missing agent shows Install & open")
+
+-- installAndExecCommand
+local inst_cmd = handoff.installAndExecCommand(spawn_sample[2])
+eq(inst_cmd:find("command %-v 'codex'") ~= nil, true, "installAndExecCommand checks command -v")
+eq(inst_cmd:find("npm install %-g @openai/codex") ~= nil, true, "installAndExecCommand runs installer")
+eq(inst_cmd:find("exec 'codex'") ~= nil, true, "installAndExecCommand execs agent")
 
 -- formatPayload
 local payload = handoff.formatPayload({ program = "zsh", cwd = "~/Developer/canon" }, "error: boom", nil)
