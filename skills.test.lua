@@ -63,15 +63,16 @@ eq(skills.agentRows(skill, agents), {
   { id = "codex", title = "Codex", subtitle = "linked" },
   { id = "pi", title = "pi", subtitle = "drifted" },
 }, "agent list")
+eq(skills.gridTitle(), "Skills", "compact title")
 eq(
-  skills.gridTitle(agents),
-  "Skills  |  Claude and Codex point at the whole source",
-  "folder title"
+  skills.gridPlaceholder(agents),
+  "Filter skills · Claude & Codex use whole source",
+  "folder placeholder"
 )
 eq(
-  skills.gridTitle({ { id = "pi", label = "pi", mode = "directory" } }),
-  "Skills",
-  "plain title"
+  skills.gridPlaceholder({ { id = "pi", label = "pi", mode = "directory" } }),
+  "Filter skills",
+  "plain placeholder"
 )
 eq(skills.fileChoices(skill, agents, "Edit"), {
   { id = "/src/rex/SKILL.md", title = "Edit source" },

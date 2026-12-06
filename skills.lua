@@ -24,6 +24,12 @@ local function trim(value)
   return (value:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+local function truncate(value, maxLen)
+  if type(value) ~= "string" then return "" end
+  if #value <= maxLen then return value end
+  return value:sub(1, maxLen - 1) .. "…"
+end
+
 function M.word(state)
   if state == "link" then return "linked" end
   if state == "absent" then return "not here" end
@@ -77,19 +83,23 @@ function M.subtitle(skill, agents)
   return table.concat(parts, "  ")
 end
 
-function M.gridTitle(agents)
+function M.gridTitle()
+  return "Skills"
+end
+
+function M.gridPlaceholder(agents)
   local shared = {}
   for _, agent in ipairs(agents) do
     if agent.mode == "folder" then
       shared[#shared + 1] = agent.label
     end
   end
-  if #shared == 0 then return "Skills" end
+  if #shared == 0 then return "Filter skills" end
   if #shared == 1 then
-    return "Skills  |  " .. shared[1] .. " points at the whole source"
+    return "Filter skills · " .. shared[1] .. " uses whole source"
   end
   local last = table.remove(shared)
-  return "Skills  |  " .. table.concat(shared, ", ") .. " and " .. last .. " point at the whole source"
+  return "Filter skills · " .. table.concat(shared, ", ") .. " & " .. last .. " use whole source"
 end
 
 function M.fileChoices(skill, agents, verb)
@@ -219,7 +229,8 @@ local function turn(skill, agent)
   local kind = M.flip(M.cellState(skill, agent.id), agent.mode, skill.inSource)
   if kind == "confirm-off" then
     local answer = rex.ui.pick{
-      title = "Turn " .. skill.name .. " off for " .. agent.label .. "?",
+      title = "Turn off?",
+      placeholder = truncate(skill.name .. " for " .. agent.label, 44),
       items = {
         { id = "keep", title = "Leave " .. skill.name .. " on" },
         {
@@ -243,7 +254,8 @@ local function turn(skill, agent)
   end
   if kind == "ask-replace" then
     local answer = rex.ui.pick{
-      title = agent.label .. " has its own " .. skill.name,
+      title = "Replace?",
+      placeholder = truncate(agent.label .. " has its own " .. skill.name, 44),
       items = {
         { id = "leave", title = "Leave the copy" },
         {
@@ -275,7 +287,8 @@ local function turn(skill, agent)
     subtitle = "The source stays. Whatever this link points at stays too.",
   }
   local answer = rex.ui.pick{
-    title = agent.label .. "  |  " .. M.word(M.cellState(skill, agent.id)),
+    title = agent.label,
+    placeholder = M.word(M.cellState(skill, agent.id)),
     items = items,
   }
   if answer == "remove" then mutate({ "unjoin", agent.id, skill.name }) end
@@ -299,7 +312,8 @@ local function showAgents(skillName)
       return
     end
     local agentId = rex.ui.pick{
-      title = skill.name,
+      title = "Agents",
+      placeholder = truncate(skill.name, 44),
       items = M.agentRows(skill, report.agents),
     }
     if agentId == nil then return end
@@ -317,11 +331,45 @@ local function openSkill(ctx, report, skill, verb, readOnly)
   end
   local file = choices[1].id
   if #choices > 1 then
-    file = rex.ui.pick{ title = verb .. " " .. skill.name, items = choices }
+    file = rex.ui.pick{
+      title = verb,
+      placeholder = truncate(skill.name, 44),
+      items = choices,
+    }
     if file == nil then return end
   end
   local opened, err = openFile(ctx, file, skill.name, readOnly)
   if opened == nil then note(err) end
+end
+
+local function copySkill(report, skill)
+  local choices = M.fileChoices(skill, report.agents, "Copy")
+  if #choices == 0 then
+    note(skill.name .. " has no SKILL.md to copy")
+    return
+  end
+  local file = choices[1].id
+  if #choices > 1 then
+    file = rex.ui.pick{
+      title = "Copy",
+      placeholder = truncate(skill.name, 44),
+      items = choices,
+    }
+    if file == nil then return end
+  end
+  local fh, ferr = io.open(file, "r")
+  if not fh then
+    note("Could not read " .. file .. ": " .. tostring(ferr))
+    return
+  end
+  local content = fh:read("*a")
+  fh:close()
+  local res, err = rex.exec({ "pbcopy" }, { stdin = content })
+  if res == nil or not res.ok then
+    note("Could not copy to clipboard: " .. tostring(err or (res and res.stderr) or "pbcopy failed"))
+    return
+  end
+  note("Copied " .. skill.name .. " to clipboard")
 end
 
 local function createNew()
@@ -340,7 +388,8 @@ local function deleteSkill(skill)
     return
   end
   local answer = rex.ui.pick{
-    title = "Move " .. skill.name .. " to trash?",
+    title = "Trash?",
+    placeholder = truncate(skill.name, 44),
     items = {
       { id = "keep", title = "Keep " .. skill.name },
       { id = "trash", title = "Move " .. skill.name .. " to trash", subtitle = "Links to it are removed. Copies stay. The source folder is not deleted." },
@@ -354,18 +403,21 @@ local function skillMenu(ctx, report, skill)
   local items = {
     { id = "view", title = "View" },
     { id = "edit", title = "Edit" },
+    { id = "copy", title = "Copy to clipboard", icon = "document" },
     { id = "agents", title = "Agents…" },
   }
   if skill.inSource then
     items[#items + 1] = { id = "delete", title = "Move to trash…" }
   end
   local action = rex.ui.pick{
-    title = skill.name,
+    title = "Skill",
+    placeholder = truncate(skill.name, 44),
     items = items,
   }
   if action == nil then return end
   if action == "view" then openSkill(ctx, report, skill, "View", true) end
   if action == "edit" then openSkill(ctx, report, skill, "Edit", false) end
+  if action == "copy" then copySkill(report, skill) end
   if action == "agents" then showAgents(skill.name) end
   if action == "delete" then deleteSkill(skill) end
 end
@@ -396,8 +448,8 @@ function M.open(ctx, args)
       }
     end
     local picked = rex.ui.pick{
-      title = M.gridTitle(report.agents),
-      placeholder = "Filter skills",
+      title = M.gridTitle(),
+      placeholder = M.gridPlaceholder(report.agents),
       items = items,
     }
     if picked == nil then return end
