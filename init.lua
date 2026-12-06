@@ -25,3 +25,8 @@ require("atuin-threads").setup{
 require("hey").setup{
   key = "alt+cmd+h",
 }
+
+-- Instant pane-to-agent handoff. Option+Cmd+A, or "Handoff Pane to Agent…"
+require("handoff").setup{
+  key = "alt+cmd+a",
+}
