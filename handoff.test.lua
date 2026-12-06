@@ -91,11 +91,11 @@ eq(items[3].id, "spawn:agy", "spawn comes after agents")
 eq(items[4].id, "block:other_shell", "other terminal panes come last")
 
 -- formatPayload
-local payload = handoff.formatPayload({ program = "zsh", cwd = "~/Developer/canon" }, "error: boom", "")
+local payload = handoff.formatPayload({ program = "zsh", cwd = "~/Developer/canon" }, "error: boom", nil)
 eq(
   payload,
-  "Continue from this terminal pane context:\n\nSource pane (zsh in ~/Developer/canon):\n```text\nerror: boom\n```",
-  "formatPayload default instruction"
+  "Source pane (zsh in ~/Developer/canon):\n```text\nerror: boom\n```\n",
+  "formatPayload omits header when no instruction is given"
 )
 local custom = handoff.formatPayload({ program = "Antigravity", cwd = "~/Developer" }, "hi", "  summarize this  ")
 eq(
@@ -103,6 +103,12 @@ eq(
   "summarize this\n\nSource pane (Antigravity in ~/Developer):\n```text\nhi\n```",
   "formatPayload custom instruction trimmed"
 )
+
+-- major agents coverage
+for _, name in ipairs({ "agy", "claude", "codex", "gemini", "opencode", "pi", "cursor-agent", "aider", "amp", "goose", "droid", "copilot", "grok" }) do
+  local d = handoff.detectAgent({ foreground = { name = name } }, {})
+  eq(d.is_agent, true, "detectAgent recognizes " .. name)
+end
 
 if failures > 0 then
   error(tostring(failures) .. " test(s) failed", 0)

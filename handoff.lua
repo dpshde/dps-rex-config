@@ -1,10 +1,10 @@
 -- Instant pane-to-agent handoff for Rex.
 --
 -- Captures the tail of the focused terminal pane's live scrollback via
--- `com.superlogical.terminal.format` + `blob_read` and sends it directly to
--- another running agent pane (via bracketed paste) or spawns a fresh agent
--- split (`agy`, `claude`, `pi`) seeded with the context. Zero external CLIs,
--- no Atuin sync wait, works on local and remote hosts.
+-- `com.superlogical.terminal.format` + `blob_read` and bracketed-pastes it
+-- straight into another running agent pane — or a freshly spawned agent split —
+-- without auto-submitting, so you can type your prompt directly in the agent.
+-- Zero external CLIs, no Atuin sync wait, works on local and remote hosts.
 
 local M = {}
 
@@ -16,31 +16,39 @@ local PASTE_END = "\27[201~"
 M.KNOWN_AGENTS = {
   agy = "Antigravity",
   claude = "Claude Code",
-  pi = "Pi",
   codex = "Codex",
+  gemini = "Gemini CLI",
+  opencode = "OpenCode",
+  pi = "Pi",
   ["cursor-agent"] = "Cursor Agent",
   aider = "Aider",
-  opencode = "OpenCode",
-  goose = "Goose",
   amp = "Amp",
+  goose = "Goose",
+  droid = "Droid",
+  copilot = "Copilot",
+  grok = "Grok",
+  kiro = "Kiro",
+  cline = "Cline",
+  qwen = "Qwen Code",
+  kimi = "Kimi",
+  crush = "Crush",
+  agent = "Agent",
 }
 
 M.DEFAULT_SPAWN = {
-  {
-    id = "spawn:agy",
-    label = "Antigravity (agy)",
-    argv = function(prompt) return { "agy", "-i", prompt } end,
-  },
-  {
-    id = "spawn:claude",
-    label = "Claude Code (claude)",
-    argv = function(prompt) return { "claude", prompt } end,
-  },
-  {
-    id = "spawn:pi",
-    label = "Pi (pi)",
-    argv = function(prompt) return { "pi", prompt } end,
-  },
+  { id = "spawn:agy",          label = "Antigravity (agy)",     cmd = "agy" },
+  { id = "spawn:claude",       label = "Claude Code (claude)",  cmd = "claude" },
+  { id = "spawn:codex",        label = "Codex (codex)",         cmd = "codex" },
+  { id = "spawn:gemini",       label = "Gemini CLI (gemini)",   cmd = "gemini" },
+  { id = "spawn:opencode",     label = "OpenCode (opencode)",   cmd = "opencode" },
+  { id = "spawn:pi",           label = "Pi (pi)",               cmd = "pi" },
+  { id = "spawn:cursor-agent", label = "Cursor Agent",          cmd = "cursor-agent" },
+  { id = "spawn:aider",        label = "Aider (aider)",         cmd = "aider" },
+  { id = "spawn:amp",          label = "Amp (amp)",             cmd = "amp" },
+  { id = "spawn:goose",        label = "Goose (goose)",         cmd = "goose" },
+  { id = "spawn:droid",        label = "Droid (droid)",         cmd = "droid" },
+  { id = "spawn:copilot",      label = "Copilot (copilot)",     cmd = "copilot" },
+  { id = "spawn:grok",         label = "Grok (grok)",           cmd = "grok" },
 }
 
 local cfg = {
@@ -48,6 +56,8 @@ local cfg = {
   max_bytes = 16384,
   max_lines = 200,
   auto_submit = false,
+  spawn_wait_seconds = 6.0,
+  spawn_settle_seconds = 0.4,
   split_direction = "horizontal",
   split_side = "after",
   split_ratio = 0.5,
@@ -243,7 +253,7 @@ function M.buildPickerItems(panes, current_block_id, current_window_id, spawn_ta
     items[#items + 1] = {
       id = sp.id,
       title = "+ New " .. sp.label,
-      subtitle = "spawn split with this pane's context",
+      subtitle = "spawn split and paste context",
     }
   end
 
@@ -252,11 +262,6 @@ function M.buildPickerItems(panes, current_block_id, current_window_id, spawn_ta
 end
 
 function M.formatPayload(meta, text, instruction)
-  local header = trim(instruction)
-  if header == "" then
-    header = "Continue from this terminal pane context:"
-  end
-
   local source_parts = {}
   if meta and meta.program and meta.program ~= "" then
     source_parts[#source_parts + 1] = meta.program
@@ -268,13 +273,24 @@ function M.formatPayload(meta, text, instruction)
     and ("Source pane (" .. table.concat(source_parts, " ") .. "):")
     or "Source pane:"
 
+  local header = trim(instruction)
+  if header ~= "" then
+    return table.concat({
+      header,
+      "",
+      source_line,
+      "```text",
+      text,
+      "```",
+    }, "\n")
+  end
+
   return table.concat({
-    header,
-    "",
     source_line,
     "```text",
     text,
     "```",
+    "",
   }, "\n")
 end
 
@@ -347,6 +363,49 @@ local function findSpawn(id)
   return nil
 end
 
+local function waitForAgentReady(block_id, max_wait, settle)
+  local step = 0.2
+  local elapsed = 0
+  while elapsed < max_wait do
+    local pstat = rex.block.call(TERMINAL, "program_status", { block_id = block_id })
+    if type(pstat) == "table" and type(pstat.records) == "table" and #pstat.records > 0 then
+      break
+    end
+
+    local proc = rex.block.call(TERMINAL, "process", { block_id = block_id })
+    local fg = type(proc) == "table" and type(proc.foreground) == "table" and baseName(proc.foreground.name) or ""
+    if fg ~= "" and fg ~= "zsh" and fg ~= "bash" and fg ~= "sh" and fg ~= "login" then
+      local fmt = rex.block.call(TERMINAL, "format", {
+        block_id = block_id,
+        trim = true,
+        max_bytes = 256,
+      })
+      local content = type(fmt) == "table" and (fmt.content or "") or ""
+      if #(content:gsub("%s+", "")) >= 16 then
+        break
+      end
+    end
+
+    rex.sleep(step)
+    elapsed = elapsed + step
+  end
+  if settle > 0 then
+    rex.sleep(settle)
+  end
+end
+
+local function writePayload(dest_id, payload, submit)
+  local data = M.bracketedPaste(payload)
+  if submit then data = data .. "\r" end
+  local _, werr = rex.block.call(TERMINAL, "write", {
+    block_id = dest_id,
+    data = data,
+  })
+  if werr then
+    error("handoff: couldn't write to target pane: " .. tostring(werr), 0)
+  end
+end
+
 local function handoffAction(ctx, args)
   args = args or {}
   if not ctx or not ctx.block_id then
@@ -394,33 +453,22 @@ local function handoffAction(ctx, args)
     target = picked
   end
 
-  local instruction = args.prompt
-  if instruction == nil then
-    local typed, why = rex.ui.input{
-      title = "Handoff Instruction",
-      placeholder = "Optional prompt (Enter to send context as-is)",
-      confirm = "Handoff",
-    }
-    if typed == nil then
-      if why == "busy" then
-        error("handoff: Rex is already asking something else.", 0)
-      end
-      return
-    end
-    instruction = typed
-  end
-
   local payload = M.formatPayload({
     program = src_agent.app,
     cwd = M.shortenPath(src_cwd or "", home),
-  }, text, instruction)
+  }, text, args.prompt)
+
+  local submit = args.submit
+  if submit == nil then submit = cfg.auto_submit end
 
   local sp = findSpawn(target)
   if sp then
-    local cmd = M.spawnShellCommand(sp.argv(payload))
+    local argv = sp.argv and sp.argv() or { sp.cmd }
+    local cmd = M.spawnShellCommand(argv)
     local options = { command = { "/bin/zsh", "-lc", cmd } }
     if src_cwd and src_cwd ~= "" then options.cwd = src_cwd end
-    local _, serr = rex.session.new_split{
+    local created, serr = rex.session.new_split{
+      anchor_id = ctx.block_id,
       direction = cfg.split_direction,
       side = cfg.split_side,
       ratio = cfg.split_ratio,
@@ -431,26 +479,20 @@ local function handoffAction(ctx, args)
         options = options,
       },
     }
-    if serr then
-      error("handoff: couldn't spawn " .. sp.label .. ": " .. tostring(serr), 0)
+    if serr or type(created) ~= "table" then
+      error("handoff: couldn't spawn " .. sp.label .. ": " .. tostring(serr or "failed"), 0)
     end
-    return { target = sp.id, bytes = #payload }
+    local new_block_id = created.block_ids and created.block_ids[1]
+    if new_block_id then
+      pcall(rex.session.focus_block, { block_id = new_block_id })
+      waitForAgentReady(new_block_id, cfg.spawn_wait_seconds, cfg.spawn_settle_seconds)
+      writePayload(new_block_id, payload, submit)
+    end
+    return { target = sp.id, block_id = new_block_id, bytes = #payload, submitted = submit }
   end
 
   local dest_id = target:gsub("^block:", "")
-  local data = M.bracketedPaste(payload)
-  local submit = args.submit
-  if submit == nil then submit = cfg.auto_submit end
-  if submit then data = data .. "\r" end
-
-  local _, werr = rex.block.call(TERMINAL, "write", {
-    block_id = dest_id,
-    data = data,
-  })
-  if werr then
-    error("handoff: couldn't write to target pane: " .. tostring(werr), 0)
-  end
-
+  writePayload(dest_id, payload, submit)
   pcall(rex.session.focus_block, { block_id = dest_id })
   return { target = dest_id, bytes = #payload, submitted = submit }
 end
@@ -463,9 +505,9 @@ function M.setup(opts)
   rex.action{
     name = "handoff_pane",
     title = "Handoff Pane to Agent…",
-    description = "Capture this pane's live scrollback and hand it to another running agent pane or a fresh split.",
+    description = "Capture this pane's live scrollback and paste it into another running agent pane or a fresh split without submitting.",
     category = "Agents",
-    keywords = "handoff send pane agent context claude agy pi",
+    keywords = "handoff send pane agent context claude agy codex gemini opencode pi cursor aider amp goose droid copilot grok",
     args = {
       target = "string?",
       prompt = "string?",
