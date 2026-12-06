@@ -164,6 +164,13 @@ eq(textQuery.kind, "text", "ordinary words stay text")
 eq(textQuery.text, "login form", "text query is kept whole")
 eq(threads.classifyQuery("").kind, "recent", "empty query lists recent threads")
 
+local marked = threads.markOtherHosts({
+  { atuinHost = "aaaa", title = "here" },
+  { atuinHost = "bbbbccccdddd", title = "there" },
+}, "aaaa")
+eq(marked[1].rexHost, nil, "this machine is unmarked")
+eq(marked[2].rexHost, "bbbbcccc", "another machine shows the start of its host id")
+
 local narrowed = threads.filterThreads({
   { harness = "grok", title = "Fix the login form", preview = "", cwd = "", gitBranch = "" },
   { harness = "claude-code", title = "grok came up in chat", preview = "", cwd = "", gitBranch = "" },

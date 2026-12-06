@@ -251,6 +251,7 @@ function M.normalizeThread(raw)
     cwd = type(source.cwd) == "string" and source.cwd or "",
     gitBranch = type(source.git_branch) == "string" and source.git_branch or "",
     harness = type(source.harness) == "string" and source.harness or "",
+    atuinHost = type(source.host) == "string" and source.host or "",
     updatedAt = type(source.updated_at) == "string" and source.updated_at or "",
   }
 end
@@ -463,6 +464,9 @@ function M.rowSubtitle(thread, home)
   local parts = {}
   local aliases = table.concat(M.harnessAliases(thread.harness), " ")
   if aliases ~= "" then parts[#parts + 1] = aliases end
+  if type(thread.rexHost) == "string" and thread.rexHost ~= "" then
+    parts[#parts + 1] = thread.rexHost
+  end
   if place ~= "" then parts[#parts + 1] = place end
   if snippet ~= "" then parts[#parts + 1] = snippet end
   return table.concat(parts, "  ·  ")
@@ -552,6 +556,21 @@ function M.harnessItems(ownHarness, installedCommands, continueOnly)
     end
   end
   return items
+end
+
+-- Atuin sync already stores every machine's threads here. Mark the ones
+-- that were not recorded on this machine. Atuin keeps a host id, not a name.
+function M.markOtherHosts(threads, localHost)
+  if type(localHost) ~= "string" or localHost == "" then return threads end
+  for _, thread in ipairs(threads or {}) do
+    local host = thread.atuinHost or ""
+    if host ~= "" and host ~= localHost then
+      thread.rexHost = host:sub(1, 8)
+    else
+      thread.rexHost = nil
+    end
+  end
+  return threads
 end
 
 function M.clampLimit(value, fallback)
@@ -666,6 +685,12 @@ local function workspaceDir(ctx, args)
     return nil, "the focused pane has no working directory"
   end
   return gitRoot(pwd) or pwd
+end
+
+local function localAtuinHost(bin)
+  local stdout = runAtuin({ bin, "info" })
+  if stdout == nil then return nil end
+  return stdout:match("host id:%s*(%S+)")
 end
 
 local function listThreads(bin, scope, limit, workspace)
@@ -886,7 +911,7 @@ function M.resume(ctx, args, defaults, forced)
         threads, err = searchThreads(bin, preset.text, limit, preset.harness)
         title = M.harnessName(preset.harness)
       else
-        local scope = args.scope or defaults.scope or "host"
+        local scope = args.scope or defaults.scope or "global"
         local workspace = nil
         if scope == "workspace" then
           workspace, err = workspaceDir(ctx, args)
@@ -917,6 +942,7 @@ function M.resume(ctx, args, defaults, forced)
       end
     end
     if threads == nil then error(err, 0) end
+    M.markOtherHosts(threads, localAtuinHost(bin))
 
     local picked, why, detail = ask(title, threads, "Filter titles")
     if picked == nil then return fail(why, detail) end
@@ -972,7 +998,7 @@ end
 function M.setup(opts)
   opts = opts or {}
   local defaults = {
-    scope = opts.scope or "host",
+    scope = opts.scope or "global",
     limit = opts.limit or 200,
     place = opts.place or "window",
     key = opts.key,

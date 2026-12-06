@@ -9,7 +9,7 @@ Copy `atuin-threads.lua` into the Rex config directory (`~/.config/rex` on macOS
 ```lua
 require("atuin-threads").setup{
   -- key = "alt+cmd+t",   -- set false to leave it unbound
-  -- scope = "host",      -- host, global, or workspace
+  -- scope = "global",    -- global (every synced machine), host, or workspace
   -- limit = 200,
   -- place = "window",    -- window or split
 }
@@ -19,7 +19,7 @@ Reload the Rex config. The first load runs `/bin/zsh` as a login shell, once, to
 
 Requires a Rex that provides custom actions and `rex.ui.pick`, and an Atuin that provides `atuin threads`.
 
-Option+Cmd+T lists the agents that have threads, then the threads for the one you pick, and opens the thread in that agent.
+Option+Cmd+T lists the agents that have threads, then the threads for the one you pick, and opens the thread in that agent. `atuin sync` is what brings other machines into that list. A thread from another machine shows the start of its Atuin host id. This machine's threads do not. `scope = "host"` keeps the list to this machine.
 
 The command palette also has:
 
