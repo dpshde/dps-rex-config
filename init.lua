@@ -1,9 +1,12 @@
 
 -- >>> frex: project tree and editor (Cmd+Shift+E). Options: see lua/frex.lua
-require("frex").setup{
-  -- width = 0.25,           -- share of the tab the tree opens at
-  -- key = "cmd+shift+e",    -- open / focus / close the tree
-}
+local has_frex, frex = pcall(require, "frex")
+if has_frex then
+  frex.setup{
+    -- width = 0.25,           -- share of the tab the tree opens at
+    -- key = "cmd+shift+e",    -- open / focus / close the tree
+  }
+end
 -- <<< frex
 
 -- Skills grid. Command palette: "Skills".
@@ -16,4 +19,9 @@ require("atuin-threads").setup{
   -- scope = "global",
   -- limit = 200,
   -- place = "window",
+}
+
+-- HEY Mail picker + Rex pane viewer. Option+Cmd+H, or "HEY: Mail Picker".
+require("hey").setup{
+  key = "alt+cmd+h",
 }

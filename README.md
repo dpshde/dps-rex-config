@@ -8,6 +8,16 @@ Rex config and the scripts it loads. `~/.config/rex` on this Mac points at this 
 
 - `atuin-threads.lua` resumes a captured Atuin thread from the command palette. Option+Cmd+T, or **Resume thread…**. The first load runs `/bin/zsh` as a login shell once, to find `atuin` on `PATH`. Showing the new tab needs Remote Control turned on in Rex.
 - `skills.lua` and `skills-manager.js` show which agents have which skills and link them to one source folder. Command palette: **Skills**.
+- `hey.lua` shows live unread counts across Imbox, The Feed, Paper Trail, and Screener, lets you screen in/out and triage from the command palette, and opens single threads (`hey thread read | less -R`) or `hey tui` in a Rex pane. Option+Cmd+H, or **HEY: Mail Picker**.
+
+## Tasks (mise)
+
+```sh
+mise run link    # symlink config + plugins into ~/.config/rex
+mise run sync    # git pull --ff-only, refresh links, check & reload Rex
+mise run reload  # rex config check && rex config reload
+mise run test    # run Lua and JS test suites
+```
 
 Reload with `rex config reload` after a change.
 

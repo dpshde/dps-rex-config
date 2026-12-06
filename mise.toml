@@ -1,0 +1,49 @@
+# Rex config tasks & pinned tools. Run `mise tasks` to list them.
+# Each task is a thin shortcut over plain commands, so nothing here needs mise to work.
+
+[tools]
+"github:basecamp/hey-cli" = "1.14.0"
+
+[tasks.link]
+description = "Symlink Rex config and plugins into ~/.config/rex"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+dir="$(pwd)"
+target="$HOME/.config/rex"
+mkdir -p "$target"
+for f in init.lua skills.lua skills-manager.js atuin-threads.lua hey.lua; do
+  ln -sfn "$dir/$f" "$target/$f"
+done
+echo "Linked Rex config in $target -> $dir"
+"""
+
+[tasks.reload]
+description = "Check and reload Rex configuration"
+run = "rex config check && rex config reload"
+
+[tasks.sync]
+description = "Pull latest config, refresh symlinks, and reload Rex"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+git pull --ff-only
+mise run link
+rex config check
+rex config reload
+"""
+
+[tasks.test]
+description = "Run Lua and JS test suites"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+if command -v lua >/dev/null 2>&1; then
+  lua skills.test.lua
+  lua atuin-threads.test.lua
+else
+  rex do skills.test.lua
+  echo "skipping atuin-threads.test.lua (requires standalone lua; io.popen disabled in rex do)"
+fi
+bun test skills-manager.test.js
+"""
