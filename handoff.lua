@@ -189,7 +189,7 @@ end
 function M.buildPickerItems(panes, current_block_id, current_window_id, agents, home, probe, current_session_id)
   agents = agents or M.AGENTS
   probe = probe or { installed = {}, has_state = {} }
-  local same_win_agents, same_sess_agents, other_sess_agents, other_panes = {}, {}, {}, {}
+  local same_win_agents, same_sess_agents, other_sess_agents, other_host_agents, other_panes = {}, {}, {}, {}, {}
   local running_cmds = {}
 
   for _, p in ipairs(panes or {}) do
@@ -198,12 +198,14 @@ function M.buildPickerItems(panes, current_block_id, current_window_id, agents, 
 
     if p.block_id ~= current_block_id then
       local dir = M.shortenPath(M.resolveCwd(p.proc, p.pwd) or "", home)
-      local same_sess = current_session_id == nil or p.session_id == nil or p.session_id == current_session_id
+      local remote = type(p.host) == "string" and p.host ~= ""
+      local same_sess = not remote and (current_session_id == nil or p.session_id == nil or p.session_id == current_session_id)
       local same_win = same_sess and current_window_id ~= nil and p.window_id == current_window_id
       local sub = {}
+      if remote then sub[#sub + 1] = p.host end
       if same_win then
         sub[#sub + 1] = "same window"
-      elseif not same_sess and type(p.session_label) == "string" and p.session_label ~= "" then
+      elseif (remote or not same_sess) and type(p.session_label) == "string" and p.session_label ~= "" then
         sub[#sub + 1] = p.session_label
       end
       if info.state and info.state ~= "" then sub[#sub + 1] = info.state end
@@ -218,20 +220,29 @@ function M.buildPickerItems(panes, current_block_id, current_window_id, agents, 
       end
 
       local item = {
-        id = "block:" .. p.block_id,
+        id = remote and ("host:" .. p.host .. ":" .. p.block_id) or ("block:" .. p.block_id),
         title = title,
         subtitle = table.concat(sub, " · "),
       }
-      local bucket = info.is_agent
-        and (same_win and same_win_agents or (same_sess and same_sess_agents or other_sess_agents))
-        or other_panes
+      local bucket
+      if not info.is_agent then
+        bucket = other_panes
+      elseif remote then
+        bucket = other_host_agents
+      elseif same_win then
+        bucket = same_win_agents
+      elseif same_sess then
+        bucket = same_sess_agents
+      else
+        bucket = other_sess_agents
+      end
       bucket[#bucket + 1] = item
     end
   end
 
   local used = M.classifyAgents(agents, probe, running_cmds)
   local items = {}
-  for _, list in ipairs({ same_win_agents, same_sess_agents, other_sess_agents }) do
+  for _, list in ipairs({ same_win_agents, same_sess_agents, other_sess_agents, other_host_agents }) do
     for _, it in ipairs(list) do items[#items + 1] = it end
   end
   for _, a in ipairs(used) do
@@ -324,42 +335,65 @@ local function captureTail(block_id, max_bytes, max_lines)
   return trimmed ~= "" and trimmed or nil, "source pane has only blank lines"
 end
 
-local function inspectBlock(block, session_id, session_label)
+local function inspectBlock(api, block, session_id, session_label, host)
   local id = block.block_id
-  local title_res = rex.block.call(TERMINAL, "title", { block_id = id })
+  local title_res = api.block.call(TERMINAL, "title", { block_id = id })
   return {
     block_id = id,
     label = block.label or "",
     window_id = block.window_id,
     session_id = session_id,
     session_label = session_label,
-    proc = rex.block.call(TERMINAL, "process", { block_id = id }),
-    pwd = rex.block.call(TERMINAL, "pwd", { block_id = id }),
+    host = host,
+    api = api,
+    proc = api.block.call(TERMINAL, "process", { block_id = id }),
+    pwd = api.block.call(TERMINAL, "pwd", { block_id = id }),
     title = type(title_res) == "table" and title_res.title or "",
-    pstat = rex.block.call(TERMINAL, "program_status", { block_id = id }),
+    pstat = api.block.call(TERMINAL, "program_status", { block_id = id }),
   }
 end
 
-local function listAllSessionPanes(ctx, src)
-  local ok, sres = pcall(rex.call, "session.list")
+local function scanServerPanes(api, host, ctx, panes, by_key, seen)
+  local ok, sres = pcall(api.call, "session.list")
   local sessions = (ok and type(sres) == "table" and type(sres.sessions) == "table" and #sres.sessions > 0)
     and sres.sessions
-    or { { session_id = ctx.session_id, label = "" } }
+    or (not host and { { session_id = ctx.session_id, label = "" } } or {})
 
-  local panes, by_id, current_window_id = { src }, {}, nil
+  local current_window_id = nil
   for _, s in ipairs(sessions) do
-    local listed = rex.session.list_blocks{ session_id = s.session_id }
-    for _, b in ipairs((listed and listed.blocks) or {}) do
-      if b.block_id == ctx.block_id then
+    local lok, listed = pcall(api.session.list_blocks, { session_id = s.session_id })
+    for _, b in ipairs((lok and listed and listed.blocks) or {}) do
+      if not host and b.block_id == ctx.block_id then
         current_window_id = b.window_id
-      elseif b.creator_name == TERMINAL and b.placement == "placed" then
-        local info = inspectBlock(b, s.session_id, s.label)
-        panes[#panes + 1] = info
-        by_id[b.block_id] = info
+        seen[b.block_id] = true
+      elseif b.creator_name == TERMINAL and b.placement == "placed" and not seen[b.block_id] then
+        seen[b.block_id] = true
+        local iok, info = pcall(inspectBlock, api, b, s.session_id, s.label, host)
+        if iok and info then
+          panes[#panes + 1] = info
+          local key = host and ("host:" .. host .. ":" .. b.block_id) or ("block:" .. b.block_id)
+          by_key[key] = info
+        end
       end
     end
   end
-  return panes, by_id, current_window_id
+  return current_window_id
+end
+
+local function listAllSessionPanes(ctx, src)
+  local panes, by_key, seen = { src }, {}, { [ctx.block_id] = true }
+  local current_window_id = scanServerPanes(rex, nil, ctx, panes, by_key, seen)
+
+  if type(rex.servers) == "function" and type(rex.server) == "function" then
+    local ok, labels = pcall(rex.servers)
+    for _, label in ipairs((ok and type(labels) == "table") and labels or {}) do
+      local sok, srv = pcall(rex.server, label)
+      if sok and type(srv) == "table" then
+        scanServerPanes(srv, label, ctx, panes, by_key, seen)
+      end
+    end
+  end
+  return panes, by_key, current_window_id
 end
 
 local function pick(spec)
@@ -395,9 +429,9 @@ local function waitForAgentReady(block_id, target_cmd, max_wait)
   sleepSeconds(0.4)
 end
 
-local function writePayload(dest_id, payload, submit)
+local function writePayload(api, dest_id, payload, submit)
   local data = M.bracketedPaste(payload) .. (submit and "\r" or "")
-  local _, err = rex.block.call(TERMINAL, "write", { block_id = dest_id, data = data })
+  local _, err = api.block.call(TERMINAL, "write", { block_id = dest_id, data = data })
   if err then error("handoff: couldn't write to target pane: " .. tostring(err), 0) end
 end
 
@@ -417,7 +451,7 @@ local function handoffAction(ctx, args)
   local text, cerr = captureTail(ctx.block_id, tonumber(args.max_bytes) or cfg.max_bytes, tonumber(args.lines) or cfg.max_lines)
   if not text then error("handoff: " .. cerr, 0) end
 
-  local src = inspectBlock({ block_id = ctx.block_id, label = "" })
+  local src = inspectBlock(rex, { block_id = ctx.block_id, label = "" })
   local home = type(src.proc) == "table" and src.proc.home or os.getenv("HOME")
   local src_cwd = M.resolveCwd(src.proc, src.pwd)
   local src_agent = M.detectAgent(src.proc, src.pstat)
@@ -470,21 +504,24 @@ local function handoffAction(ctx, args)
     if new_id then
       pcall(rex.session.focus_block, { block_id = new_id })
       waitForAgentReady(new_id, agent.cmd, needs_install and 120 or 6)
-      writePayload(new_id, payload, submit)
+      writePayload(rex, new_id, payload, submit)
     end
     return { target = target, block_id = new_id, bytes = #payload, installed = needs_install, submitted = submit }
   end
 
-  local dest_id = target:gsub("^block:", "")
-  local dest = panes_by_id[dest_id]
-  writePayload(dest_id, payload, submit)
-  if dest and dest.session_id and dest.session_id ~= ctx.session_id then
-    pcall(rex.session.focus_block, { session_id = dest.session_id, block_id = dest_id })
-    pcall(rex.client.queue, "session.select", { session_id = dest.session_id, window_id = dest.window_id })
+  local dest = panes_by_id[target]
+  local dest_api = (dest and dest.api) or rex
+  local dest_id = (dest and dest.block_id) or target:gsub("^host:[^:]+:", ""):gsub("^block:", "")
+  writePayload(dest_api, dest_id, payload, submit)
+  if dest and (dest.host or (dest.session_id and dest.session_id ~= ctx.session_id)) then
+    pcall(dest_api.session.focus_block, { session_id = dest.session_id, block_id = dest_id })
+    if not dest.host then
+      pcall(rex.client.queue, "session.select", { session_id = dest.session_id, window_id = dest.window_id })
+    end
   else
     pcall(rex.session.focus_block, { block_id = dest_id })
   end
-  return { target = dest_id, bytes = #payload, submitted = submit }
+  return { target = target, host = dest and dest.host or nil, bytes = #payload, submitted = submit }
 end
 
 function M.setup(opts)
