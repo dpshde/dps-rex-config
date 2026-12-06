@@ -58,19 +58,23 @@ local sample_agents = {
 }
 local probe = handoff.parseProbeOutput("BIN:agy\nSTATE:agy\n")
 local items = handoff.buildPickerItems({
-  { block_id = "src", window_id = "w1", label = "shell", proc = { foreground = { name = "zsh", cwd = "/Users/dps/a" } } },
-  { block_id = "other_shell", window_id = "w1", label = "logs", proc = { foreground = { name = "tail", cwd = "/Users/dps/a" } } },
-  { block_id = "other_agent", window_id = "w2", label = "shell", proc = { foreground = { name = "claude", cwd = "/Users/dps/b" } } },
-  { block_id = "same_agent", window_id = "w1", label = "shell", proc = { foreground = { name = "agy", cwd = "/Users/dps/a" } }, pstat = { records = { { app = "antigravity", state = "idle", owner = { name = "agy" } } } } },
-}, "src", "w1", sample_agents, "/Users/dps", probe)
+  { block_id = "src", session_id = "s1", window_id = "w1", label = "shell", proc = { foreground = { name = "zsh", cwd = "/Users/dps/a" } } },
+  { block_id = "other_shell", session_id = "s1", window_id = "w1", label = "logs", proc = { foreground = { name = "tail", cwd = "/Users/dps/a" } } },
+  { block_id = "other_sess_agent", session_id = "s2", session_label = "Sloop Canon", window_id = "w9", label = "shell", proc = { foreground = { name = "pi", cwd = "/Users/dps/c" } } },
+  { block_id = "other_agent", session_id = "s1", window_id = "w2", label = "shell", proc = { foreground = { name = "claude", cwd = "/Users/dps/b" } } },
+  { block_id = "same_agent", session_id = "s1", window_id = "w1", label = "shell", proc = { foreground = { name = "agy", cwd = "/Users/dps/a" } }, pstat = { records = { { app = "antigravity", state = "idle", msg = "Rex Ideas", owner = { name = "agy" } } } } },
+}, "src", "w1", sample_agents, "/Users/dps", probe, "s1")
 
-eq(#items, 5, "buildPickerItems shows used spawns + list_all")
+eq(#items, 6, "buildPickerItems includes cross-session agents + used spawns + list_all")
 eq(items[1].id, "block:same_agent", "same-window agent first")
+eq(items[1].title, "● Antigravity — Rex Ideas", "thread msg shown in title")
 eq(items[1].subtitle, "same window · idle · ~/a", "same-window agent subtitle")
-eq(items[2].id, "block:other_agent", "other-window agent second")
-eq(items[3].id, "spawn:agy", "used spawn third")
-eq(items[4].id, "action:list_all", "list_all button fourth")
-eq(items[5].id, "block:other_shell", "other panes last")
+eq(items[2].id, "block:other_agent", "same-session agent second")
+eq(items[3].id, "block:other_sess_agent", "other-session agent third")
+eq(items[3].subtitle, "Sloop Canon · ~/c", "other-session label shown in subtitle")
+eq(items[4].id, "spawn:agy", "used spawn fourth")
+eq(items[5].id, "action:list_all", "list_all button fifth")
+eq(items[6].id, "block:other_shell", "other panes last")
 
 local all_items = handoff.buildAllAgentsItems(sample_agents, probe)
 eq(#all_items, 3, "buildAllAgentsItems has Back + all")

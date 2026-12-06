@@ -125,7 +125,9 @@ function M.detectAgent(proc, pstat)
       local app = rec.effective_app or rec.app
       if type(app) == "string" and app ~= "" then
         local owner = type(rec.owner) == "table" and rec.owner.name or app
-        return { is_agent = true, app = KNOWN_NAMES[baseName(owner)] or app, state = rec.state, cmd = owner }
+        local msg = type(rec.msg) == "string" and trim(rec.msg) or nil
+        if msg == "" then msg = nil end
+        return { is_agent = true, app = KNOWN_NAMES[baseName(owner)] or app, state = rec.state, msg = msg, cmd = owner }
       end
     end
   end
@@ -184,10 +186,11 @@ function M.classifyAgents(agents, probe, running_cmds)
   return #used > 0 and used or fallback
 end
 
-function M.buildPickerItems(panes, current_block_id, current_window_id, agents, home, probe)
+function M.buildPickerItems(panes, current_block_id, current_window_id, agents, home, probe, current_session_id)
   agents = agents or M.AGENTS
   probe = probe or { installed = {}, has_state = {} }
-  local same_agents, other_agents, other_panes, running_cmds = {}, {}, {}, {}
+  local same_win_agents, same_sess_agents, other_sess_agents, other_panes = {}, {}, {}, {}
+  local running_cmds = {}
 
   for _, p in ipairs(panes or {}) do
     local info = M.detectAgent(p.proc, p.pstat)
@@ -195,26 +198,40 @@ function M.buildPickerItems(panes, current_block_id, current_window_id, agents, 
 
     if p.block_id ~= current_block_id then
       local dir = M.shortenPath(M.resolveCwd(p.proc, p.pwd) or "", home)
-      local same_win = current_window_id ~= nil and p.window_id == current_window_id
+      local same_sess = current_session_id == nil or p.session_id == nil or p.session_id == current_session_id
+      local same_win = same_sess and current_window_id ~= nil and p.window_id == current_window_id
       local sub = {}
-      if same_win then sub[#sub + 1] = "same window" end
+      if same_win then
+        sub[#sub + 1] = "same window"
+      elseif not same_sess and type(p.session_label) == "string" and p.session_label ~= "" then
+        sub[#sub + 1] = p.session_label
+      end
       if info.state and info.state ~= "" then sub[#sub + 1] = info.state end
       if dir ~= "" then sub[#sub + 1] = dir end
-      if type(p.title) == "string" and p.title ~= "" then sub[#sub + 1] = p.title end
+      if type(p.title) == "string" and p.title ~= "" and p.title ~= info.msg then sub[#sub + 1] = p.title end
+
+      local title
+      if info.is_agent then
+        title = info.msg and ("● " .. info.app .. " — " .. info.msg) or ("● " .. info.app)
+      else
+        title = "○ " .. (p.label ~= "" and p.label or info.app)
+      end
 
       local item = {
         id = "block:" .. p.block_id,
-        title = info.is_agent and ("● " .. info.app) or ("○ " .. (p.label ~= "" and p.label or info.app)),
+        title = title,
         subtitle = table.concat(sub, " · "),
       }
-      local bucket = info.is_agent and (same_win and same_agents or other_agents) or other_panes
+      local bucket = info.is_agent
+        and (same_win and same_win_agents or (same_sess and same_sess_agents or other_sess_agents))
+        or other_panes
       bucket[#bucket + 1] = item
     end
   end
 
   local used = M.classifyAgents(agents, probe, running_cmds)
   local items = {}
-  for _, list in ipairs({ same_agents, other_agents }) do
+  for _, list in ipairs({ same_win_agents, same_sess_agents, other_sess_agents }) do
     for _, it in ipairs(list) do items[#items + 1] = it end
   end
   for _, a in ipairs(used) do
@@ -307,18 +324,42 @@ local function captureTail(block_id, max_bytes, max_lines)
   return trimmed ~= "" and trimmed or nil, "source pane has only blank lines"
 end
 
-local function inspectBlock(block)
+local function inspectBlock(block, session_id, session_label)
   local id = block.block_id
   local title_res = rex.block.call(TERMINAL, "title", { block_id = id })
   return {
     block_id = id,
     label = block.label or "",
     window_id = block.window_id,
+    session_id = session_id,
+    session_label = session_label,
     proc = rex.block.call(TERMINAL, "process", { block_id = id }),
     pwd = rex.block.call(TERMINAL, "pwd", { block_id = id }),
     title = type(title_res) == "table" and title_res.title or "",
     pstat = rex.block.call(TERMINAL, "program_status", { block_id = id }),
   }
+end
+
+local function listAllSessionPanes(ctx, src)
+  local ok, sres = pcall(rex.call, "session.list")
+  local sessions = (ok and type(sres) == "table" and type(sres.sessions) == "table" and #sres.sessions > 0)
+    and sres.sessions
+    or { { session_id = ctx.session_id, label = "" } }
+
+  local panes, by_id, current_window_id = { src }, {}, nil
+  for _, s in ipairs(sessions) do
+    local listed = rex.session.list_blocks{ session_id = s.session_id }
+    for _, b in ipairs((listed and listed.blocks) or {}) do
+      if b.block_id == ctx.block_id then
+        current_window_id = b.window_id
+      elseif b.creator_name == TERMINAL and b.placement == "placed" then
+        local info = inspectBlock(b, s.session_id, s.label)
+        panes[#panes + 1] = info
+        by_id[b.block_id] = info
+      end
+    end
+  end
+  return panes, by_id, current_window_id
 end
 
 local function pick(spec)
@@ -383,22 +424,16 @@ local function handoffAction(ctx, args)
   local probe = probeAgents(cfg.agents)
 
   local target = args.target
+  local panes_by_id = {}
   if type(target) ~= "string" or target == "" then
-    local listed = rex.session.list_blocks{ session_id = ctx.session_id }
-    local panes, current_window_id = { src }, nil
-    for _, b in ipairs((listed and listed.blocks) or {}) do
-      if b.block_id == ctx.block_id then
-        current_window_id = b.window_id
-      elseif b.creator_name == TERMINAL and b.placement == "placed" then
-        panes[#panes + 1] = inspectBlock(b)
-      end
-    end
+    local panes, by_id, current_window_id = listAllSessionPanes(ctx, src)
+    panes_by_id = by_id
 
     while true do
       local picked = pick{
         title = "Handoff Pane to Agent",
-        placeholder = "Pick a running agent pane or spawn one you use…",
-        items = M.buildPickerItems(panes, ctx.block_id, current_window_id, cfg.agents, home, probe),
+        placeholder = "Pick an open agent session/pane or spawn one…",
+        items = M.buildPickerItems(panes, ctx.block_id, current_window_id, cfg.agents, home, probe, ctx.session_id),
       }
       if not picked then return end
       if picked == "action:list_all" then
@@ -441,8 +476,14 @@ local function handoffAction(ctx, args)
   end
 
   local dest_id = target:gsub("^block:", "")
+  local dest = panes_by_id[dest_id]
   writePayload(dest_id, payload, submit)
-  pcall(rex.session.focus_block, { block_id = dest_id })
+  if dest and dest.session_id and dest.session_id ~= ctx.session_id then
+    pcall(rex.session.focus_block, { session_id = dest.session_id, block_id = dest_id })
+    pcall(rex.client.queue, "session.select", { session_id = dest.session_id, window_id = dest.window_id })
+  else
+    pcall(rex.session.focus_block, { block_id = dest_id })
+  end
   return { target = dest_id, bytes = #payload, submitted = submit }
 end
 
