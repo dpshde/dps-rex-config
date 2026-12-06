@@ -33,6 +33,75 @@ rex config check
 rex config reload
 """
 
+[tasks.autosync-run]
+description = "Fetch origin/main; only pull + reload Rex if new commits exist and tree is clean"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/mise/shims:$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS:$PATH"
+git diff --quiet && git diff --cached --quiet || exit 0
+git fetch --quiet origin main || exit 0
+local_sha="$(git rev-parse HEAD)"
+remote_sha="$(git rev-parse origin/main)"
+[ "$local_sha" = "$remote_sha" ] && exit 0
+git pull --ff-only --quiet origin main
+dir="$(pwd)"
+target="$HOME/.config/rex"
+mkdir -p "$target"
+for f in init.lua skills.lua skills-manager.js atuin-threads.lua hey.lua; do
+  ln -sfn "$dir/$f" "$target/$f"
+done
+rex config check >/dev/null && rex config reload >/dev/null
+"""
+
+[tasks.autosync-on]
+description = "Install macOS LaunchAgent to auto-pull & reload Rex every 60s when origin/main changes"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+dir="$(pwd)"
+plist="$HOME/Library/LaunchAgents/com.dps.rex-config-sync.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.dps.rex-config-sync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/mise</string>
+    <string>-C</string>
+    <string>$dir</string>
+    <string>run</string>
+    <string>autosync-run</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/tmp/rex-config-sync.err.log</string>
+</dict>
+</plist>
+EOF
+launchctl bootout "gui/$(id -u)/com.dps.rex-config-sync" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$plist"
+echo "Auto-sync enabled (every 60s via $plist)"
+"""
+
+[tasks.autosync-off]
+description = "Disable and remove the Rex config auto-sync LaunchAgent"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+plist="$HOME/Library/LaunchAgents/com.dps.rex-config-sync.plist"
+launchctl bootout "gui/$(id -u)/com.dps.rex-config-sync" 2>/dev/null || true
+rm -f "$plist"
+echo "Auto-sync disabled."
+"""
+
 [tasks.test]
 description = "Run Lua and JS test suites"
 run = """
