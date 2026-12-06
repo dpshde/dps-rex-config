@@ -367,9 +367,9 @@ local function copySkill(report, skill)
   local res, err = rex.exec({ "pbcopy" }, { stdin = content })
   if res == nil or not res.ok then
     note("Could not copy to clipboard: " .. tostring(err or (res and res.stderr) or "pbcopy failed"))
-    return
+    return false
   end
-  note("Copied " .. skill.name .. " to clipboard")
+  return true
 end
 
 local function createNew()
@@ -414,12 +414,13 @@ local function skillMenu(ctx, report, skill)
     placeholder = truncate(skill.name, 44),
     items = items,
   }
-  if action == nil then return end
+  if action == nil then return false end
   if action == "view" then openSkill(ctx, report, skill, "View", true) end
   if action == "edit" then openSkill(ctx, report, skill, "Edit", false) end
-  if action == "copy" then copySkill(report, skill) end
+  if action == "copy" then return copySkill(report, skill) end
   if action == "agents" then showAgents(skill.name) end
   if action == "delete" then deleteSkill(skill) end
+  return false
 end
 
 function M.open(ctx, args)
@@ -457,7 +458,7 @@ function M.open(ctx, args)
       createNew()
     else
       local skill = skillByName(report, picked)
-      if skill ~= nil then skillMenu(ctx, report, skill) end
+      if skill ~= nil and skillMenu(ctx, report, skill) then return end
     end
   end
 end
