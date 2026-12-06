@@ -28,6 +28,7 @@ export function configFromHome(home) {
       { id: "codex", label: "Codex", path: path.join(home, ".codex", "skills") },
       { id: "pi", label: "pi", path: path.join(home, ".pi", "agent", "skills") },
       { id: "grok", label: "Grok", path: path.join(home, ".grok", "skills") },
+      { id: "agy", label: "AGY", path: path.join(home, ".gemini", "config", "skills") },
     ],
   }
 }

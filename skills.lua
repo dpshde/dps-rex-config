@@ -469,7 +469,7 @@ function M.setup()
     title = "Skills",
     description = "See which agents have each skill, then view, edit, turn it on or off, create, or trash it.",
     category = "Skills",
-    keywords = "skill skills link claude codex pi grok",
+    keywords = "skill skills link claude codex pi grok agy antigravity",
     args = { skill = "string?" },
     run = function(ctx, args)
       return M.open(ctx, args)
