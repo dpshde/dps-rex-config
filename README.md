@@ -15,7 +15,7 @@ require("atuin-threads").setup{
 }
 ```
 
-Reload the Rex config. The first load runs a login shell once to find `atuin` on `PATH`.
+Reload the Rex config. The first load runs `/bin/zsh` as a login shell, once, to find `atuin` on `PATH`. That is how a Mac with mise is set up. If `zsh` is not installed, the picker cannot find Atuin.
 
 Requires a Rex that provides custom actions and `rex.ui.pick`, and an Atuin that provides `atuin threads`.
 
@@ -34,3 +34,5 @@ Showing the new tab needs Remote Control turned on in Rex.
 ```sh
 lua atuin-threads.test.lua
 ```
+
+That checks the logic in ordinary Lua. Rex ships a smaller Lua, so open **Resume thread…** once in Rex after installing. That is the check that the palette path actually runs.
