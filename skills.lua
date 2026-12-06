@@ -401,13 +401,13 @@ end
 
 local function skillMenu(ctx, report, skill)
   local items = {
-    { id = "view", title = "View" },
-    { id = "edit", title = "Edit" },
+    { id = "view", title = "View", icon = "terminal" },
+    { id = "edit", title = "Edit", icon = "code" },
     { id = "copy", title = "Copy to clipboard", icon = "document" },
-    { id = "agents", title = "Agents…" },
+    { id = "agents", title = "Agents…", icon = "person" },
   }
   if skill.inSource then
-    items[#items + 1] = { id = "delete", title = "Move to trash…" }
+    items[#items + 1] = { id = "delete", title = "Move to trash…", icon = "folder" }
   end
   local action = rex.ui.pick{
     title = "Skill",
