@@ -12,7 +12,7 @@ set -euo pipefail
 dir="$(pwd)"
 target="$HOME/.config/rex"
 mkdir -p "$target"
-for f in init.lua skills.lua skills-manager.js atuin-threads.lua hey.lua handoff.lua; do
+for f in init.lua skills.lua skills-manager.js atuin-threads.lua hey.lua handoff.lua spawn.lua agents.lua; do
   ln -sfn "$dir/$f" "$target/$f"
 done
 echo "Linked Rex config in $target -> $dir"
@@ -48,7 +48,7 @@ git pull --ff-only --quiet origin main
 dir="$(pwd)"
 target="$HOME/.config/rex"
 mkdir -p "$target"
-for f in init.lua skills.lua skills-manager.js atuin-threads.lua hey.lua handoff.lua; do
+for f in init.lua skills.lua skills-manager.js atuin-threads.lua hey.lua handoff.lua spawn.lua agents.lua; do
   ln -sfn "$dir/$f" "$target/$f"
 done
 rex config check >/dev/null && rex config reload >/dev/null
@@ -111,9 +111,13 @@ if command -v lua >/dev/null 2>&1; then
   lua skills.test.lua
   lua atuin-threads.test.lua
   lua handoff.test.lua
+  lua spawn.test.lua
+  lua agents.test.lua
 else
   rex do skills.test.lua
   rex do handoff.test.lua
+  rex do spawn.test.lua
+  rex do agents.test.lua
   echo "skipping atuin-threads.test.lua (requires standalone lua; io.popen disabled in rex do)"
 fi
 bun test skills-manager.test.js

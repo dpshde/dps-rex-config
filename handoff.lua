@@ -10,37 +10,26 @@ local M = {}
 local TERMINAL = "com.superlogical.terminal"
 local SHELL = "com.superlogical.terminal.shell"
 local PASTE_START, PASTE_END = "\27[200~", "\27[201~"
-local EXTRA_PATH = "$HOME/.local/share/mise/shims:$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin"
 
--- Single source of truth for spawnable + detectable agents.
-M.AGENTS = {
-  { cmd = "agy",          name = "Antigravity",  dirs = { ".gemini/antigravity-cli" },                    install = "curl -fsSL https://antigravity.google/install.sh | sh" },
-  { cmd = "claude",       name = "Claude Code",  dirs = { ".claude" },                                    install = "curl -fsSL https://claude.ai/install.sh | bash" },
-  { cmd = "codex",        name = "Codex",        dirs = { ".codex" },                                     install = "npm install -g @openai/codex" },
-  { cmd = "gemini",       name = "Gemini CLI",   dirs = { ".gemini/settings.json", ".gemini/oauth_creds.json" }, install = "npm install -g @google/gemini-cli" },
-  { cmd = "opencode",     name = "OpenCode",     dirs = { ".config/opencode", ".local/share/opencode" },  install = "curl -fsSL https://opencode.ai/install | bash" },
-  { cmd = "pi",           name = "Pi",           dirs = { ".pi" },                                        install = "npm install -g @mariozechner/pi-coding-agent" },
-  { cmd = "cursor-agent", name = "Cursor Agent", dirs = { ".cursor" },                                    install = "curl https://cursor.com/install -fsS | bash" },
-  { cmd = "aider",        name = "Aider",        dirs = { ".aider.conf.yml", ".aider", ".aider-desk" },   install = "uv tool install aider-chat || pip install aider-chat" },
-  { cmd = "amp",          name = "Amp",          dirs = { ".config/amp", ".local/share/amp" },            install = "curl -fsSL https://ampcode.com/install.sh | bash" },
-  { cmd = "goose",        name = "Goose",        dirs = { ".config/goose" },                              install = "brew install block-goose-cli" },
-  { cmd = "droid",        name = "Droid",        dirs = { ".factory" },                                   install = "curl -fsSL https://app.factory.ai/cli | sh" },
-  { cmd = "copilot",      name = "Copilot",      dirs = { ".copilot" },                                   install = "npm install -g @github/copilot" },
-  { cmd = "grok",         name = "Grok",         dirs = { ".grok" },                                      install = "npm install -g @vibe-kit/grok-cli" },
-}
-
-local KNOWN_NAMES = {
-  kiro = "Kiro", cline = "Cline", qwen = "Qwen Code",
-  kimi = "Kimi", crush = "Crush", agent = "Agent",
-}
-for _, a in ipairs(M.AGENTS) do KNOWN_NAMES[a.cmd] = a.name end
+-- The agent list is shared with spawn.lua. Resolve the sibling module both
+-- ways: Rex's require in the config dir, or dofile beside this file in tests.
+local function sibling(name)
+  local ok, mod = pcall(require, name)
+  if ok and type(mod) == "table" then return mod end
+  local src = debug.getinfo(1, "S").source:gsub("^@", "")
+  return dofile(src:gsub("[^/]*$", "") .. name .. ".lua")
+end
+local agents = sibling("agents")
+local EXTRA_PATH = agents.EXTRA_PATH
+local KNOWN_NAMES = agents.KNOWN_NAMES
+local baseName, agentLabel = agents.baseName, agents.agentLabel
 
 local cfg = {
   key = "alt+cmd+a",
   max_bytes = 16384,
   max_lines = 200,
   auto_submit = false,
-  agents = M.AGENTS,
+  agents = agents.AGENTS,
 }
 
 local cached_probe = nil
@@ -49,52 +38,13 @@ local function trim(s)
   return type(s) == "string" and (s:gsub("^%s+", ""):gsub("%s+$", "")) or ""
 end
 
-local function baseName(name)
-  if type(name) ~= "string" then return "" end
-  return (name:gsub("^%-", ""):match("([^/]+)$") or name):lower()
-end
+-- Shared with spawn.lua, kept on handoff's surface for callers and tests.
+M.AGENTS = agents.AGENTS
+M.pathFromPwd = agents.pathFromPwd
+M.shortenPath = agents.shortenPath
+M.shellQuote = agents.shellQuote
+M.installAndExecCommand = agents.installAndExecCommand
 
-local function agentLabel(a)
-  return a.name:lower():find(a.cmd, 1, true) and a.name or (a.name .. " (" .. a.cmd .. ")")
-end
-
-function M.pathFromPwd(pwd)
-  if type(pwd) ~= "string" or pwd == "" then return nil end
-  if pwd:sub(1, 7) ~= "file://" then return pwd end
-  local rest = pwd:sub(8)
-  if rest:sub(1, 1) ~= "/" then rest = rest:match("^[^/]*(/.*)$") or rest end
-  rest = rest:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
-  return rest ~= "" and rest or nil
-end
-
-function M.shortenPath(path, home)
-  if type(path) ~= "string" or path == "" then return "" end
-  if type(home) == "string" and home ~= "" then
-    if path == home then return "~" end
-    local prefix = home:sub(-1) == "/" and home or (home .. "/")
-    if path:sub(1, #prefix) == prefix then return "~/" .. path:sub(#prefix + 1) end
-  end
-  return path
-end
-
-function M.shellQuote(s)
-  return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
-end
-
-function M.installAndExecCommand(a)
-  local exec_line = "exec " .. M.shellQuote(a.cmd)
-  if not a.install or a.install == "" then return exec_line end
-  local qcmd = M.shellQuote(a.cmd)
-  local qmsg = M.shellQuote("Installing " .. agentLabel(a) .. "...\n")
-  return table.concat({
-    "if ! command -v " .. qcmd .. " >/dev/null 2>&1; then",
-    "  printf '%s' " .. qmsg,
-    "  " .. a.install .. " || exit 1",
-    '  export PATH="' .. EXTRA_PATH .. ':$PATH"',
-    "fi",
-    exec_line,
-  }, "\n")
-end
 
 function M.bracketedPaste(text)
   local clean = type(text) == "string" and (text:gsub("\27%[20[01]~", "")) or ""

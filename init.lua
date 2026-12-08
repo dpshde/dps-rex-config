@@ -30,3 +30,9 @@ require("hey").setup{
 require("handoff").setup{
   key = "alt+cmd+a",
 }
+
+-- New agent session. Option+Cmd+N, or "Spawn Agent…"
+require("spawn").setup{
+  key = "alt+cmd+n",
+  -- agents = { "agy", "claude", "grok" },  -- picker order; cmds from handoff.AGENTS
+}
