@@ -472,6 +472,26 @@ function M.rowSubtitle(thread, home)
   return table.concat(parts, "  ·  ")
 end
 
+function M.threadPickerItems(threads, filter, now, home, withHarnessItem)
+  now = now or os.time()
+  local view = threads
+  if filter ~= nil and filter ~= "" then
+    view = M.filterThreads(threads, { kind = "harness", harness = filter, text = "" })
+  end
+  local items = {}
+  for _, thread in ipairs(view or {}) do
+    items[#items + 1] = M.threadItem(thread, now, home)
+  end
+  if withHarnessItem and #(threads or {}) > 0 then
+    items[#items + 1] = {
+      id = "@harness",
+      title = filter and ("Harness: " .. M.harnessName(filter) .. "…") or "Filter by harness…",
+      subtitle = "narrow the list, then pick a thread",
+    }
+  end
+  return items
+end
+
 function M.threadItem(thread, now, home)
   local title = oneLine(thread.title)
   if title == "" then title = oneLine(thread.preview) end
@@ -753,30 +773,6 @@ local function resumeCommand(bin, id, fork, harness, asIs)
   return M.parseResumeCommand(stdout)
 end
 
-local function ask(title, threads, placeholder)
-  if #threads == 0 then
-    rex.ui.input{
-      title = title,
-      value = "No captured threads",
-      confirm = "Close",
-    }
-    return nil, "cancelled"
-  end
-
-  local now = os.time()
-  local home = os.getenv("HOME")
-  local items = {}
-  for _, thread in ipairs(threads) do
-    items[#items + 1] = M.threadItem(thread, now, home)
-  end
-
-  return rex.ui.pick{
-    title = title,
-    placeholder = placeholder or "Filter titles",
-    items = items,
-  }
-end
-
 local function labelFor(thread, parsed)
   local title = nil
   if thread ~= nil then title = oneLine(thread.title) end
@@ -921,31 +917,38 @@ function M.resume(ctx, args, defaults, forced)
         if threads ~= nil and preset ~= nil and preset.kind == "harness" then
           threads = M.filterThreads(threads, preset)
           title = M.harnessName(preset.harness)
-        elseif threads ~= nil and #threads > 0 and preset == nil then
-          local choice, why, detail = rex.ui.pick{
-            title = "Harness",
-            placeholder = "Filter harnesses",
-            items = M.usedHarnessItems(threads),
-          }
-          if choice == nil then return fail(why, detail) end
-          if choice == "@all" then
-            title = "All threads"
-          else
-            threads = M.filterThreads(threads, {
-              kind = "harness",
-              harness = choice,
-              text = "",
-            })
-            title = M.harnessName(choice)
-          end
         end
       end
     end
     if threads == nil then error(err, 0) end
     M.markOtherHosts(threads, localAtuinHost(bin))
 
-    local picked, why, detail = ask(title, threads, "Filter titles")
-    if picked == nil then return fail(why, detail) end
+    -- One list, newest first. A harness view sits at the end for the times the
+    -- list is long; the everyday path never pays for it.
+    if #threads == 0 then
+      rex.ui.input{ title = title, value = "No captured threads", confirm = "Close" }
+      return nil
+    end
+    local now = os.time()
+    local home = os.getenv("HOME")
+    local filter = nil
+    local picked, why, detail
+    while true do
+      picked, why, detail = rex.ui.pick{
+        title = filter and (M.harnessName(filter) .. " threads") or title,
+        placeholder = "Filter titles",
+        items = M.threadPickerItems(threads, filter, now, home, preset == nil),
+      }
+      if picked == nil then return fail(why, detail) end
+      if picked ~= "@harness" then break end
+      local choice, cwhy, cdetail = rex.ui.pick{
+        title = "Filter by harness",
+        placeholder = "Filter harnesses",
+        items = M.usedHarnessItems(threads, now),
+      }
+      if choice == nil then return fail(cwhy, cdetail) end
+      filter = (choice == "@all") and nil or choice
+    end
     id = picked
     for _, candidate in ipairs(threads) do
       if candidate.atuinId == id then

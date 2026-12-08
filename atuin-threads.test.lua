@@ -198,6 +198,24 @@ eq(harnessRows[4].title, "Antigravity  now", "antigravity display name")
 eq(item.detail, "2m", "item detail")
 eq(item.icon, nil, "no repeated code icon")
 
+local pickerThreads = {
+  { atuinId = "t1", harness = "grok", title = "Fix login", updatedAt = "2026-12-06T11:00:00Z", cwd = "/tmp/a" },
+  { atuinId = "t2", harness = "claude-code", title = "Ship palette", updatedAt = "2026-12-06T10:00:00Z", cwd = "/tmp/b" },
+  { atuinId = "t3", harness = "grok", title = "Rename rows", updatedAt = "2026-12-06T09:00:00Z", cwd = "/tmp/c" },
+}
+local pickerItems = threads.threadPickerItems(pickerThreads, nil, harnessNow, "/Users/ada", true)
+eq(#pickerItems, 4, "threads plus the harness view")
+eq(pickerItems[1].id, "t1", "newest thread is first, so Enter picks it")
+eq(pickerItems[4].id, "@harness", "harness view is last, not first")
+eq(pickerItems[4].title, "Filter by harness…", "harness view title")
+eq(#threads.threadPickerItems(pickerThreads, nil, harnessNow, "/Users/ada", false), 3, "no harness view when a harness preset is set")
+local grokItems = threads.threadPickerItems(pickerThreads, "grok", harnessNow, "/Users/ada", true)
+eq(#grokItems, 3, "filter keeps the two grok threads and the view")
+eq(grokItems[1].id, "t1", "filtered first")
+eq(grokItems[2].id, "t3", "filtered second")
+eq(grokItems[3].title, "Harness: Grok…", "active filter shows in the view title")
+eq(#threads.threadPickerItems({}, nil, harnessNow, "/Users/ada", true), 0, "empty list has no view")
+
 local searchItem = threads.threadItem(searched[1], base, "/Users/ada")
 eq(searchItem.subtitle, "grok  ·  /tmp/app  ·  matched the login form", "search subtitle is the match")
 eq(searchItem.detail, "now", "search detail")
