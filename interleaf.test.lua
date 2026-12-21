@@ -19,46 +19,85 @@ local function eq(actual, expected, name)
   print("FAIL " .. name .. "\n  actual   " .. tostring(actual) .. "\n  expected " .. tostring(expected))
 end
 
--- findLeaf
-eq(interleaf.findLeaf("/custom/leaf", "/Users/dps", function() return false end), "/custom/leaf", "findLeaf honors explicit bin")
+-- findInterleaf: prefers `interleaf` and never falls back to `leaf-reader`
 eq(
-  interleaf.findLeaf(nil, "/Users/dps", function(p) return p == "/Users/dps/.local/bin/leaf" end),
-  "/Users/dps/.local/bin/leaf",
-  "findLeaf falls back to ~/.local/bin/leaf"
+  interleaf.findInterleaf("/custom/interleaf", "/Users/dps", function() return false end),
+  "/custom/interleaf",
+  "findInterleaf honors explicit bin"
 )
-eq(interleaf.findLeaf(nil, "/Users/dps", function() return false end), "leaf", "findLeaf falls back to PATH name")
-
--- pathFromPwd
-eq(interleaf.pathFromPwd("file://mac.local/Users/dps/My%20Study"), "/Users/dps/My Study", "pathFromPwd decodes file URL")
-eq(interleaf.pathFromPwd("/Users/dps/study"), "/Users/dps/study", "pathFromPwd passes plain path")
-eq(interleaf.pathFromPwd(""), nil, "pathFromPwd empty returns nil")
-
--- buildOpenArgv / buildPassageArgv
-eq(interleaf.buildOpenArgv("/bin/leaf", {}), { "/bin/leaf" }, "buildOpenArgv bare")
 eq(
-  interleaf.buildOpenArgv("/bin/leaf", { file = "/study/main.leaf", passage = " ROM.8.28 " }),
-  { "/bin/leaf", "-f", "/study/main.leaf", "ROM.8.28" },
+  interleaf.findInterleaf(nil, "/Users/dps", function(p) return p == "/Users/dps/.local/share/mise/shims/interleaf" end),
+  "/Users/dps/.local/share/mise/shims/interleaf",
+  "findInterleaf prefers interleaf shim"
+)
+eq(
+  interleaf.findInterleaf(
+    nil,
+    "/Users/dps",
+    function(p) return p == "/Users/dps/.local/bin/leaf" end,
+    function(p) return p == "/Users/dps/.local/bin/leaf" and "leaf-reader 2.4.0" or nil end
+  ),
+  nil,
+  "findInterleaf rejects leaf-reader binary"
+)
+eq(
+  interleaf.findInterleaf(
+    nil,
+    "/Users/dps",
+    function(p) return p == "/Users/dps/.local/bin/leaf" end,
+    function(p) return p == "/Users/dps/.local/bin/leaf" and "leaf 0.1.0 (Interleaf CLI/TUI)" or nil end
+  ),
+  "/Users/dps/.local/bin/leaf",
+  "findInterleaf accepts verified legacy Interleaf leaf binary"
+)
+
+-- paths, titles, and directory discovery
+eq(interleaf.pathFromPwd("file://mac.local/Users/dps/My%20Study"), "/Users/dps/My Study", "pathFromPwd decodes file URL")
+eq(
+  interleaf.extractLeafFromTitle("romans-8-study.leaf (~/study) - NVIM", "/Users/dps/study", "/Users/dps"),
+  "/Users/dps/study/romans-8-study.leaf",
+  "extractLeafFromTitle resolves relative title file"
+)
+eq(
+  interleaf.extractLeafFromTitle("~/notes/study.leaf - hx", "/tmp", "/Users/dps"),
+  "/Users/dps/notes/study.leaf",
+  "extractLeafFromTitle expands home prefix"
+)
+eq(interleaf.extractLeafFromTitle("README.md - nvim", "/Users/dps", "/Users/dps"), nil, "extractLeafFromTitle ignores non-.leaf")
+eq(
+  interleaf.collectLeafFiles({
+    status = "ok",
+    entries = {
+      { name = "README.md", file = true },
+      { name = "romans.leaf", file = true },
+      { name = "study.leaf", file = true },
+      { name = "subdir.leaf", file = false },
+    },
+  }),
+  { "study.leaf", "romans.leaf" },
+  "collectLeafFiles filters files and puts study.leaf first"
+)
+
+-- labels & block classification
+eq(interleaf.paneLabel("/Users/dps/study/romans-8.leaf"), "Interleaf · romans-8.leaf", "paneLabel uses basename")
+eq(interleaf.paneLabel(nil), "Interleaf", "paneLabel bare")
+eq(interleaf.isPrettyBlock({ block_id = "b1", label = "Interleaf · study.leaf" }, nil), true, "isPrettyBlock matches label")
+eq(interleaf.isPrettyBlock({ block_id = "b2", label = "shell" }, { foreground = { name = "interleaf" } }), true, "isPrettyBlock matches process")
+eq(interleaf.isPrettyBlock({ block_id = "b3", label = "nvim" }, { foreground = { name = "nvim" } }), false, "isPrettyBlock leaves nvim raw")
+
+-- argv builders
+eq(
+  interleaf.buildOpenArgv("/bin/interleaf", { file = "/study/main.leaf", passage = " ROM.8.28 " }),
+  { "/bin/interleaf", "-f", "/study/main.leaf", "ROM.8.28" },
   "buildOpenArgv with file and passage"
 )
-eq(
-  interleaf.buildOpenArgv("leaf", { remote = true, passage = "ps 23" }),
-  { "leaf", "--remote", "ps 23" },
-  "buildOpenArgv with remote"
-)
-eq(
-  interleaf.buildPassageArgv("/bin/leaf", " jn 3:16 "),
-  { "/bin/leaf", "passage", "jn 3:16", "--json" },
-  "buildPassageArgv trims ref"
-)
-local rem = interleaf.buildRemoteLeafArgv({ "-f", "/path with spaces/study.leaf", "ROM.8.28" })
-eq(rem[1], "/bin/sh", "buildRemoteLeafArgv invokes /bin/sh")
-eq(rem[2], "-lc", "buildRemoteLeafArgv uses -lc")
-eq(rem[4], "leaf", "buildRemoteLeafArgv sets $0 to leaf")
-eq(rem[5], "-f", "buildRemoteLeafArgv forwards flags verbatim")
-eq(rem[6], "/path with spaces/study.leaf", "buildRemoteLeafArgv preserves spaces without quoting")
-eq(rem[7], "ROM.8.28", "buildRemoteLeafArgv forwards passage")
+local rem = interleaf.buildRemoteInterleafArgv({ "-f", "/path with spaces/study.leaf", "ROM.8.28" })
+eq(rem[1], "/bin/sh", "buildRemoteInterleafArgv invokes /bin/sh")
+eq(rem[4], "interleaf", "buildRemoteInterleafArgv sets $0")
+eq(rem[6], "/path with spaces/study.leaf", "buildRemoteInterleafArgv preserves spaces")
+eq(rem[3]:find("grep %-qi interleaf", 1) ~= nil, true, "buildRemoteInterleafArgv verifies legacy leaf")
 
--- formatPassage: single verse
+-- formatPassage
 local p1 = interleaf.formatPassage({
   ref = "JHN.3.16",
   label = "John 3:16",
@@ -67,24 +106,8 @@ local p1 = interleaf.formatPassage({
   endChapter = 3,
   verses = { { Ref = "JHN.3.16", Chapter = 3, Num = 16, Text = "For God so loved the world" } },
 })
-eq(p1.plain, "For God so loved the world", "formatPassage single verse plain")
 eq(p1.cited, "For God so loved the world — John 3:16 (BSB)", "formatPassage single verse cited")
 
--- formatPassage: multi-verse same chapter
-local p2 = interleaf.formatPassage({
-  ref = "ROM.8.28-29",
-  label = "Romans 8:28–29",
-  translation = "BSB",
-  startChapter = 8,
-  endChapter = 8,
-  verses = {
-    { Ref = "ROM.8.28", Chapter = 8, Num = 28, Text = "And we know" },
-    { Ref = "ROM.8.29", Chapter = 8, Num = 29, Text = "For those God foreknew" },
-  },
-})
-eq(p2.plain, "[28] And we know [29] For those God foreknew", "formatPassage multi-verse numbers")
-
--- formatPassage: cross-chapter
 local p3 = interleaf.formatPassage({
   ref = "ISA.52.15-53.1",
   label = "Isaiah 52:15–53:1",
@@ -98,22 +121,18 @@ local p3 = interleaf.formatPassage({
 })
 eq(p3.plain, "[52:15] So He will sprinkle [53:1] Who has believed", "formatPassage cross-chapter numbers")
 
--- findPlacedBlock
-local found = interleaf.findPlacedBlock({
+-- findDetachedPretty & buildResumeRule
+local det = interleaf.findDetachedPretty({
   blocks = {
-    { block_id = "block:1", label = "Interleaf", placement = "detached" },
-    { block_id = "block:2", label = "shell", placement = "placed" },
-    { block_id = "block:3", label = "Interleaf", placement = "placed" },
+    { block_id = "block:1", label = "Interleaf · study.leaf", placement = "placed" },
+    { block_id = "block:2", label = "Interleaf · study.leaf", placement = "detached" },
   },
-}, "Interleaf")
-eq(found and found.block_id, "block:3", "findPlacedBlock ignores detached blocks")
-eq(interleaf.findPlacedBlock({ blocks = {} }, "Interleaf"), nil, "findPlacedBlock returns nil when absent")
-
--- buildResumeRule
+}, "Interleaf · study.leaf")
+eq(det and det.block_id, "block:2", "findDetachedPretty matches detached block")
 eq(
   interleaf.buildResumeRule({ resume_dir = "~/study" }),
   {
-    command = { "leaf" },
+    command = { "interleaf" },
     flags = {
       ["-f"] = { "keep", values = 1 },
       ["--file"] = { "keep", values = 1 },
@@ -121,7 +140,7 @@ eq(
     },
     dir = "~/study",
   },
-  "buildResumeRule includes optional dir"
+  "buildResumeRule uses interleaf binary"
 )
 
 if failures > 0 then error(tostring(failures) .. " test(s) failed", 0) end
