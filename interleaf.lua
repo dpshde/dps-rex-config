@@ -1,5 +1,5 @@
--- Interleaf for Rex: in-place Raw <-> Pretty toggle for `.leaf` files, plus
--- offline BSB passage lookup from the command palette. Zero external
+-- Interleaf for Rex: Raw ($EDITOR) <-> Pretty preview toggle for `.leaf` files,
+-- plus offline BSB passage lookup from the command palette. Zero external
 -- dependencies; delegates all `.leaf` and Scripture work to the `interleaf` CLI.
 
 local M = {}
@@ -12,6 +12,7 @@ local cfg = {
   bin = nil,
   file = nil,
   remote = false,
+  theme = "",          -- "" / "ink" (dark) or "paper" (light)
   pane_prefix = "Interleaf",
   key = "alt+cmd+l",
   passage_key = nil,
@@ -19,10 +20,6 @@ local cfg = {
   resume_dir = nil,
 }
 
--- Bidirectional pairing between a Raw block and its Pretty `interleaf` block.
-local pairs_by_id = {}
-local role_by_id = {}
-local file_by_id = {}
 local cached_bin = false
 
 local function trim(s)
@@ -74,23 +71,26 @@ function M.paneLabel(file)
   return cfg.pane_prefix
 end
 
-function M.isPrettyBlock(block, proc)
-  if type(block) == "table" then
-    if role_by_id[block.block_id] == "pretty" then return true end
-    local lbl = block.label or ""
-    if lbl == cfg.pane_prefix or lbl:sub(1, #cfg.pane_prefix + 4) == (cfg.pane_prefix .. " · ") then
-      return true
-    end
-  end
-  if type(proc) == "table" and type(proc.foreground) == "table" then
-    local name = (proc.foreground.name or ""):lower()
-    if name == "interleaf" then return true end
-  end
-  return false
+function M.isPrettyBlock(block)
+  if type(block) ~= "table" then return false end
+  local lbl = block.label or ""
+  return lbl == cfg.pane_prefix or lbl:sub(1, #cfg.pane_prefix + 4) == (cfg.pane_prefix .. " · ")
 end
 
--- Extract a `.leaf` filename/path from a terminal title (e.g. nvim, hx, vim,
--- micro, less, frex) and resolve it against cwd/home.
+function M.findPrettyInWindow(list_result, window_id)
+  if type(list_result) ~= "table" or type(list_result.blocks) ~= "table" then
+    return nil
+  end
+  for _, b in ipairs(list_result.blocks) do
+    if b.placement == "placed" and (window_id == nil or b.window_id == window_id) and M.isPrettyBlock(b) then
+      return b
+    end
+  end
+  return nil
+end
+
+-- Extract a `.leaf` filename/path from a terminal title (nvim, hx, vim, micro,
+-- less, frex) and resolve it against cwd/home.
 function M.extractLeafFromTitle(title, cwd, home)
   if type(title) ~= "string" or title == "" then return nil end
   for tok in title:gmatch("[%w%._~/%-]+%.leaf") do
@@ -101,7 +101,7 @@ function M.extractLeafFromTitle(title, cwd, home)
   return nil
 end
 
--- Collect sorted `.leaf` filenames from a `com.superlogical.terminal.list_dir` response.
+-- Collect sorted `.leaf` filenames from `com.superlogical.terminal.list_dir`.
 function M.collectLeafFiles(list_result)
   local out = {}
   if type(list_result) ~= "table" or list_result.status ~= "ok" or type(list_result.entries) ~= "table" then
@@ -159,7 +159,7 @@ function M.findInterleaf(explicit_bin, home, exists_fn, version_fn)
   return nil
 end
 
-function M.buildOpenSubargs(opts)
+function M.buildReadTargetArgs(opts)
   opts = opts or {}
   local args = {}
   if opts.remote then
@@ -168,29 +168,50 @@ function M.buildOpenSubargs(opts)
     args[#args + 1] = "-f"
     args[#args + 1] = opts.file
   end
-  local passage = trim(opts.passage)
-  if passage ~= "" then
-    args[#args + 1] = passage
-  end
   return args
 end
 
-function M.buildOpenArgv(bin, opts)
-  local argv = { bin }
-  for _, a in ipairs(M.buildOpenSubargs(opts)) do
+-- Builds a self-contained `/bin/sh -lc` command that renders a `.leaf` file
+-- via `interleaf read --pretty` (falling back to `--md` on v0.7.0) into
+-- `less -R -K --mouse`, clearing $LESS so short files never auto-exit.
+function M.buildPrettyPagerArgv(opts)
+  opts = opts or {}
+  local prompt = M.paneLabel(opts.file):gsub("%%", "%%%%")
+  local width = tostring(opts.width or 78)
+  local theme = trim(opts.theme)
+  local explicit_bin = type(opts.bin) == "string" and opts.bin or ""
+  local script = table.concat({
+    'export PATH="' .. EXTRA_PATH .. ':$PATH"',
+    'bin="$1"; prompt="$2"; width="$3"; theme="$4"; shift 4',
+    'if [ -z "$bin" ]; then',
+    '  if command -v interleaf >/dev/null 2>&1; then bin="interleaf"',
+    '  elif command -v leaf >/dev/null 2>&1 && leaf --version 2>/dev/null | grep -qi interleaf; then bin="leaf"',
+    '  else printf "interleaf CLI not found. Install: mise use -g packslip:dpshde/interleaf@latest\\nPress Enter to close." >&2; read -r _; exit 127; fi',
+    'fi',
+    'theme_flag=""; [ -n "$theme" ] && theme_flag="--theme=$theme"',
+    'if out=$("$bin" read --pretty --width "$width" ${theme_flag:+"$theme_flag"} "$@" 2>&1); then',
+    '  printf "%s" "$out" | LESS="" less -R -K --mouse -Ps "$prompt"',
+    'elif out=$("$bin" read --md "$@" 2>&1); then',
+    '  printf "%s" "$out" | LESS="" less -R -K --mouse -Ps "$prompt"',
+    'else',
+    '  printf "%s\\n\\nPress Enter to close." "$out" >&2; read -r _; exit 1',
+    'fi',
+  }, "\n")
+  local argv = { "/bin/sh", "-lc", script, "interleaf-pretty", explicit_bin, prompt, width, theme }
+  for _, a in ipairs(M.buildReadTargetArgs(opts)) do
     argv[#argv + 1] = a
   end
   return argv
 end
 
 -- Runs `interleaf` (or verified legacy Interleaf `leaf`, never `leaf-reader`)
--- on any host regardless of Rex server's bare PATH. Arguments pass verbatim via "$@".
+-- on any host regardless of Rex server's bare PATH.
 function M.buildRemoteInterleafArgv(subargs)
   local script = table.concat({
     'export PATH="' .. EXTRA_PATH .. ':$PATH"',
     'if command -v interleaf >/dev/null 2>&1; then exec interleaf "$@"; fi',
     'if command -v leaf >/dev/null 2>&1 && leaf --version 2>/dev/null | grep -qi interleaf; then exec leaf "$@"; fi',
-    'printf "interleaf CLI not found. Install v0.7.0+: mise use -g packslip:dpshde/interleaf@latest\\n" >&2',
+    'printf "interleaf CLI not found. Install: mise use -g packslip:dpshde/interleaf@latest\\n" >&2',
     'exit 127',
   }, "; ")
   local argv = { "/bin/sh", "-lc", script, "interleaf" }
@@ -198,16 +219,6 @@ function M.buildRemoteInterleafArgv(subargs)
     argv[#argv + 1] = a
   end
   return argv
-end
-
-function M.buildEditorArgv(file)
-  return {
-    "/bin/sh",
-    "-lc",
-    'export PATH="' .. EXTRA_PATH .. ':$PATH"; exec ${VISUAL:-${EDITOR:-vi}} "$1"',
-    "editor",
-    file,
-  }
 end
 
 function M.buildPassageArgv(bin, ref)
@@ -251,28 +262,6 @@ function M.formatPassage(doc)
   }
 end
 
-function M.indexBlocks(list_result)
-  local by_id = {}
-  if type(list_result) == "table" and type(list_result.blocks) == "table" then
-    for _, b in ipairs(list_result.blocks) do
-      if type(b.block_id) == "string" then by_id[b.block_id] = b end
-    end
-  end
-  return by_id
-end
-
-function M.findDetachedPretty(list_result, label)
-  if type(list_result) ~= "table" or type(list_result.blocks) ~= "table" then
-    return nil
-  end
-  for _, b in ipairs(list_result.blocks) do
-    if b.placement == "detached" and b.label == label and type(b.block_id) == "string" then
-      return b
-    end
-  end
-  return nil
-end
-
 function M.buildResumeRule(opts)
   opts = opts or {}
   local rule = {
@@ -302,7 +291,7 @@ local function resolve_local_bin()
 end
 
 local function focused_info(ctx)
-  if not ctx or not ctx.block_id then return nil, nil, nil, nil end
+  if not ctx or not ctx.block_id then return nil, nil, nil, 78 end
   local proc = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id })
   local cwd, home
   if type(proc) == "table" then
@@ -317,10 +306,13 @@ local function focused_info(ctx)
   end
   local tinfo = rex.block.call(TERMINAL, "title", { block_id = ctx.block_id })
   local title = type(tinfo) == "table" and tinfo.title or nil
-  return proc, cwd, home, title
+  local sinfo = rex.block.call(TERMINAL, "size", { block_id = ctx.block_id })
+  local cols = (type(sinfo) == "table" and type(sinfo.columns) == "number" and sinfo.columns >= 40)
+    and math.min(sinfo.columns, 82) or 78
+  return cwd, home, title, cols
 end
 
-local function detect_leaf_file(ctx, explicit_file, cwd, home, title, allow_pick)
+local function detect_leaf_file(ctx, explicit_file, cwd, home, title)
   if type(explicit_file) == "string" and trim(explicit_file) ~= "" then
     return M.joinPath(cwd, explicit_file, home)
   end
@@ -332,20 +324,18 @@ local function detect_leaf_file(ctx, explicit_file, cwd, home, title, allow_pick
     local files = M.collectLeafFiles(dir)
     if #files == 1 then
       return M.joinPath(dir.path or cwd, files[1], home)
-    elseif #files > 1 and allow_pick then
+    elseif #files > 1 then
       local items = {}
       for _, name in ipairs(files) do
         items[#items + 1] = { id = name, title = name, subtitle = dir.path or cwd or "", icon = "document" }
       end
       local picked = rex.ui.pick{
-        title = "Interleaf: Pick .leaf file",
+        title = "Interleaf: Preview .leaf file",
         placeholder = "Filter .leaf files…",
         items = items,
       }
       if picked == nil then return nil, "cancelled" end
       return M.joinPath(dir.path or cwd, picked, home)
-    elseif #files > 1 then
-      return M.joinPath(dir.path or cwd, files[1], home)
     end
   end
 
@@ -355,40 +345,54 @@ local function detect_leaf_file(ctx, explicit_file, cwd, home, title, allow_pick
   return nil
 end
 
-local function swap_in_place(current_id, target_id, keep_split)
-  local _, merr = rex.session.move_block{
-    block_id = target_id,
-    anchor_block_id = current_id,
-    direction = "horizontal",
-    side = "after",
-  }
-  if merr ~= nil then error("interleaf: swap failed: " .. tostring(merr), 0) end
-  if not keep_split then
-    pcall(rex.session.detach_block, { block_id = current_id })
-  end
-  pcall(rex.session.focus_block, { block_id = target_id })
-end
-
-local function spawn_pretty(ctx, anchor_id, file, passage, cwd, keep_split)
-  local open_opts = { file = file, remote = cfg.remote, passage = passage }
-  local argv
-  if ctx and ctx.server ~= nil and not cfg.bin then
-    argv = M.buildRemoteInterleafArgv(M.buildOpenSubargs(open_opts))
-  else
-    local local_bin = resolve_local_bin()
-    if local_bin then
-      argv = M.buildOpenArgv(local_bin, open_opts)
-    else
-      argv = M.buildRemoteInterleafArgv(M.buildOpenSubargs(open_opts))
+local function toggle_raw_pretty(ctx, args)
+  args = args or {}
+  local cur_id = ctx and ctx.block_id or nil
+  local listed = rex.session.list_blocks{}
+  local cur_block, cur_win
+  if type(listed) == "table" and type(listed.blocks) == "table" then
+    for _, b in ipairs(listed.blocks) do
+      if b.block_id == cur_id then
+        cur_block = b
+        cur_win = b.window_id
+        break
+      end
     end
   end
 
+  -- Pretty -> Raw: close the preview pane; Rex automatically unzooms and
+  -- restores focus to your $EDITOR pane (cursor & unsaved edits untouched).
+  local existing_pretty = (cur_block and M.isPrettyBlock(cur_block)) and cur_block
+    or M.findPrettyInWindow(listed, cur_win)
+  if existing_pretty and not (args.file and trim(args.file) ~= "") then
+    local _, cerr = rex.call("block.close", {
+      session_id = ctx.session_id,
+      block_id = existing_pretty.block_id,
+      keep_last = true,
+    })
+    if cerr == nil then
+      return { mode = "raw", closed = existing_pretty.block_id }
+    end
+  end
+
+  -- Raw -> Pretty: freshly render just this `.leaf` file in a zoomed pager.
+  local cwd, home, title, cols = focused_info(ctx)
+  local file, why = detect_leaf_file(ctx, args.file, cwd, home, title)
+  if why == "cancelled" then return end
+
   local label = M.paneLabel(file)
+  local argv = M.buildPrettyPagerArgv({
+    bin = (ctx and ctx.server ~= nil) and "" or (cfg.bin or ""),
+    file = file,
+    remote = cfg.remote,
+    width = cols,
+    theme = args.theme or cfg.theme,
+  })
   local options = { command = argv }
   if cwd and cwd ~= "" then options.cwd = cwd end
 
   local created, err = rex.session.new_split{
-    anchor_id = anchor_id,
+    anchor_id = cur_id,
     direction = "horizontal",
     side = "after",
     ratio = 0.5,
@@ -396,124 +400,18 @@ local function spawn_pretty(ctx, anchor_id, file, passage, cwd, keep_split)
     layout = rex.layout.block{ flavor = SHELL, label = label, options = options },
   }
   if err ~= nil or type(created) ~= "table" then
-    error("interleaf: couldn't open pretty pane: " .. tostring(err or "failed"), 0)
+    error("interleaf: couldn't open pretty preview: " .. tostring(err or "failed"), 0)
   end
   local pretty_id = created.block_ids and created.block_ids[1] or nil
   if pretty_id then
     pcall(rex.session.set_block_label, { block_id = pretty_id, label = label })
-    if not keep_split and anchor_id then
-      pcall(rex.session.detach_block, { block_id = anchor_id })
-    end
-    pcall(rex.session.focus_block, { block_id = pretty_id })
-    role_by_id[pretty_id] = "pretty"
-    file_by_id[pretty_id] = file
-    if anchor_id then
-      role_by_id[anchor_id] = "raw"
-      file_by_id[anchor_id] = file
-      pairs_by_id[anchor_id] = pretty_id
-      pairs_by_id[pretty_id] = anchor_id
+    if args.split ~= true then
+      pcall(rex.session.zoom_block, { block_id = pretty_id, zoom = true })
+    else
+      pcall(rex.session.focus_block, { block_id = pretty_id })
     end
   end
   return { mode = "pretty", block_id = pretty_id, file = file }
-end
-
-local function toggle_raw_pretty(ctx, args)
-  args = args or {}
-  local cur_id = ctx and ctx.block_id or nil
-  local listed = rex.session.list_blocks{}
-  local by_id = M.indexBlocks(listed)
-  local cur_block = cur_id and by_id[cur_id] or nil
-  local proc, cwd, home, title = focused_info(ctx)
-  local keep_split = args.split == true
-
-  -- Pretty -> Raw
-  if cur_id and M.isPrettyBlock(cur_block, proc) and not (args.passage and trim(args.passage) ~= "") then
-    local raw_id = pairs_by_id[cur_id]
-    local raw_block = raw_id and by_id[raw_id] or nil
-    if raw_block then
-      if raw_block.placement == "detached" then
-        swap_in_place(cur_id, raw_id, keep_split)
-      else
-        pcall(rex.session.focus_block, { block_id = raw_id })
-      end
-      return { mode = "raw", block_id = raw_id }
-    end
-
-    -- Started directly in `interleaf` (no paired raw editor yet): open $EDITOR
-    -- for a local `.leaf` file, or toggle built-in Sumi Ink raw view (`s`).
-    local file = file_by_id[cur_id] or detect_leaf_file(ctx, args.file, cwd, home, title, false)
-    if file and file ~= "" then
-      local label = M.basename(file)
-      local options = { command = M.buildEditorArgv(file) }
-      if cwd and cwd ~= "" then options.cwd = cwd end
-      local created, err = rex.session.new_split{
-        anchor_id = cur_id,
-        direction = "horizontal",
-        side = "after",
-        ratio = 0.5,
-        focus = true,
-        layout = rex.layout.block{ flavor = SHELL, label = label, options = options },
-      }
-      if err ~= nil or type(created) ~= "table" then
-        error("interleaf: couldn't open raw editor: " .. tostring(err or "failed"), 0)
-      end
-      local new_raw = created.block_ids and created.block_ids[1] or nil
-      if new_raw then
-        pcall(rex.session.set_block_label, { block_id = new_raw, label = label })
-        if not keep_split then pcall(rex.session.detach_block, { block_id = cur_id }) end
-        pcall(rex.session.focus_block, { block_id = new_raw })
-        role_by_id[cur_id] = "pretty"
-        role_by_id[new_raw] = "raw"
-        file_by_id[cur_id] = file
-        file_by_id[new_raw] = file
-        pairs_by_id[cur_id] = new_raw
-        pairs_by_id[new_raw] = cur_id
-      end
-      return { mode = "raw", block_id = new_raw, file = file }
-    end
-
-    rex.block.call(TERMINAL, "write", { block_id = cur_id, data = "s" })
-    return { mode = "raw_inline", block_id = cur_id }
-  end
-
-  -- Raw -> Pretty
-  local has_passage = type(args.passage) == "string" and trim(args.passage) ~= ""
-  local has_file_override = type(args.file) == "string" and trim(args.file) ~= ""
-
-  if cur_id and not has_passage and not has_file_override then
-    local pretty_id = pairs_by_id[cur_id]
-    local pretty_block = pretty_id and by_id[pretty_id] or nil
-    if pretty_block then
-      if pretty_block.placement == "detached" then
-        swap_in_place(cur_id, pretty_id, keep_split)
-      else
-        pcall(rex.session.focus_block, { block_id = pretty_id })
-      end
-      pcall(rex.block.call, TERMINAL, "write", { block_id = pretty_id, data = "R" })
-      return { mode = "pretty", block_id = pretty_id, reused = true }
-    end
-  end
-
-  local file, why = detect_leaf_file(ctx, args.file, cwd, home, title, not has_passage)
-  if why == "cancelled" then return end
-
-  -- Recover an existing detached Pretty pane for the same file (e.g. after config reload).
-  if cur_id and not has_passage then
-    local detached = M.findDetachedPretty(listed, M.paneLabel(file))
-    if detached then
-      swap_in_place(cur_id, detached.block_id, keep_split)
-      pcall(rex.block.call, TERMINAL, "write", { block_id = detached.block_id, data = "R" })
-      role_by_id[detached.block_id] = "pretty"
-      role_by_id[cur_id] = "raw"
-      file_by_id[detached.block_id] = file
-      file_by_id[cur_id] = file
-      pairs_by_id[cur_id] = detached.block_id
-      pairs_by_id[detached.block_id] = cur_id
-      return { mode = "pretty", block_id = detached.block_id, reused = true }
-    end
-  end
-
-  return spawn_pretty(ctx, cur_id, file, args.passage, cwd, keep_split)
 end
 
 local function paste_into_block(ctx, text)
@@ -549,8 +447,6 @@ local function fetch_passage(ctx, ref)
     return p
   end
 
-  -- Fallback when local client Mac doesn't have `interleaf` installed yet:
-  -- run on the focused session's host via `rex.exec.session`.
   if type(rex.exec.session) == "function" then
     local sr, serr = rex.exec.session(
       M.buildRemoteInterleafArgv({ "passage", ref, "--json" }),
@@ -582,7 +478,7 @@ local function fetch_passage(ctx, ref)
     end
   end
 
-  error("interleaf CLI not found. Install v0.7.0+: mise use -g packslip:dpshde/interleaf@latest", 0)
+  error("interleaf CLI not found. Install: mise use -g packslip:dpshde/interleaf@latest", 0)
 end
 
 local function pull_passage(ctx, args)
@@ -611,7 +507,6 @@ local function pull_passage(ctx, args)
         { id = "paste_cited", title = "Paste with reference", subtitle = p.cited, icon = "document" },
         { id = "paste_plain", title = "Paste text only", subtitle = p.plain, icon = "document" },
         { id = "copy", title = "Copy with reference", subtitle = p.cited, icon = "link" },
-        { id = "open", title = "Open in Interleaf", subtitle = "interleaf " .. p.ref, icon = "terminal" },
       },
     }
     if picked == nil then return end
@@ -627,8 +522,6 @@ local function pull_passage(ctx, args)
     if cr == nil or not cr.ok then
       error("interleaf: pbcopy failed: " .. tostring(cerr or (cr and cr.stderr) or ""), 0)
     end
-  elseif action == "open" then
-    return toggle_raw_pretty(ctx, { passage = p.ref })
   else
     error("interleaf: unknown action " .. tostring(action), 0)
   end
@@ -649,13 +542,13 @@ function M.setup(opts)
   rex.action{
     name = "interleaf_toggle",
     title = "Interleaf: Toggle Raw / Pretty",
-    description = "Swap the focused pane in-place between raw `.leaf` editing and pretty Interleaf view.",
+    description = "Keep your $EDITOR for raw `.leaf`; toggle a clean zoomed preview (`interleaf read --pretty`) with expanded BSB verses, colored marks, notes, and xrefs.",
     category = "Interleaf",
-    keywords = "interleaf leaf bible toggle raw pretty preview reader study",
+    keywords = "interleaf leaf bible toggle raw pretty preview reader editor",
     args = {
       file = "string?",
-      passage = "string?",
       split = "boolean?",
+      theme = "string?",
     },
     run = toggle_raw_pretty,
   }
@@ -663,7 +556,7 @@ function M.setup(opts)
   rex.action{
     name = "interleaf_passage",
     title = "Interleaf: Pull Scripture Passage…",
-    description = "Look up offline BSB text via `interleaf passage` to read, paste, copy, or open.",
+    description = "Look up offline BSB text via `interleaf passage` to read, paste, or copy.",
     category = "Interleaf",
     keywords = "interleaf bible verse passage scripture bsb quote lookup",
     args = {

@@ -12,7 +12,7 @@ Rex config and the scripts it loads. `~/.config/rex` on this Mac points at this 
 - `handoff.lua` captures the focused pane's live scrollback (`format` + `blob_read`) and bracketed-pastes it into another running agent pane or a freshly spawned agent split without auto-submitting. Shows only agents you've used by default, with a **List all agents…** view that auto-installs missing agents on first pick. Option+Cmd+A, or **Handoff Pane to Agent…**.
 - `spawn.lua` opens a new session on the focused computer and asks which agent to run — AGY, Claude, or Grok — starting a fresh thread in the focused pane's directory, then jumps to it. Option+Cmd+N, or **Spawn Agent…**.
 - `agents.lua` is the shared agent list — names, detection hints, install recipes, and the install-then-exec prelude — behind `handoff.lua` and `spawn.lua`. Edit it once, not twice.
-- `interleaf.lua` toggles the focused pane in-place between raw `.leaf` editing and pretty `interleaf` TUI view (`Option+Cmd+L`, using `detach_block`/`move_block` so editors stay alive and `interleaf` refreshes with `R`), pulls offline BSB passages via `interleaf passage --json`, and registers `resume.trust.interleaf`. Option+Cmd+L, or **Interleaf: Toggle Raw / Pretty** / **Interleaf: Pull Scripture Passage…**.
+- `interleaf.lua` keeps your `$EDITOR` for raw `.leaf` editing and toggles a clean zoomed pretty preview (`interleaf read --pretty` with expanded BSB verses, inline phrase marks, notes, and xrefs in `less -R` — press `Option+Cmd+L` or `q` to snap straight back to raw), plus offline BSB passage pull. Option+Cmd+L, or **Interleaf: Toggle Raw / Pretty** / **Interleaf: Pull Scripture Passage…**.
 
 ## Tasks (mise)
 

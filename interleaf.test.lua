@@ -78,24 +78,34 @@ eq(
   "collectLeafFiles filters files and puts study.leaf first"
 )
 
--- labels & block classification
+-- labels & window preview lookup
 eq(interleaf.paneLabel("/Users/dps/study/romans-8.leaf"), "Interleaf · romans-8.leaf", "paneLabel uses basename")
-eq(interleaf.paneLabel(nil), "Interleaf", "paneLabel bare")
-eq(interleaf.isPrettyBlock({ block_id = "b1", label = "Interleaf · study.leaf" }, nil), true, "isPrettyBlock matches label")
-eq(interleaf.isPrettyBlock({ block_id = "b2", label = "shell" }, { foreground = { name = "interleaf" } }), true, "isPrettyBlock matches process")
-eq(interleaf.isPrettyBlock({ block_id = "b3", label = "nvim" }, { foreground = { name = "nvim" } }), false, "isPrettyBlock leaves nvim raw")
+eq(interleaf.isPrettyBlock({ label = "Interleaf · study.leaf" }), true, "isPrettyBlock matches label")
+eq(interleaf.isPrettyBlock({ label = "nvim" }), false, "isPrettyBlock leaves nvim raw")
+local found = interleaf.findPrettyInWindow({
+  blocks = {
+    { block_id = "b1", window_id = "w1", label = "nvim", placement = "placed" },
+    { block_id = "b2", window_id = "w2", label = "Interleaf · a.leaf", placement = "placed" },
+    { block_id = "b3", window_id = "w1", label = "Interleaf · b.leaf", placement = "placed" },
+  },
+}, "w1")
+eq(found and found.block_id, "b3", "findPrettyInWindow scopes to active window")
 
--- argv builders
-eq(
-  interleaf.buildOpenArgv("/bin/interleaf", { file = "/study/main.leaf", passage = " ROM.8.28 " }),
-  { "/bin/interleaf", "-f", "/study/main.leaf", "ROM.8.28" },
-  "buildOpenArgv with file and passage"
-)
-local rem = interleaf.buildRemoteInterleafArgv({ "-f", "/path with spaces/study.leaf", "ROM.8.28" })
-eq(rem[1], "/bin/sh", "buildRemoteInterleafArgv invokes /bin/sh")
-eq(rem[4], "interleaf", "buildRemoteInterleafArgv sets $0")
-eq(rem[6], "/path with spaces/study.leaf", "buildRemoteInterleafArgv preserves spaces")
-eq(rem[3]:find("grep %-qi interleaf", 1) ~= nil, true, "buildRemoteInterleafArgv verifies legacy leaf")
+-- pretty pager command builder
+local pager = interleaf.buildPrettyPagerArgv({
+  file = "/path with spaces/100%.leaf",
+  width = 76,
+  theme = "paper",
+})
+eq(pager[1], "/bin/sh", "buildPrettyPagerArgv invokes /bin/sh")
+eq(pager[2], "-lc", "buildPrettyPagerArgv uses -lc")
+eq(pager[6], "Interleaf · 100%%.leaf", "buildPrettyPagerArgv escapes percent for less prompt")
+eq(pager[7], "76", "buildPrettyPagerArgv passes width")
+eq(pager[8], "paper", "buildPrettyPagerArgv passes theme")
+eq(pager[9], "-f", "buildPrettyPagerArgv passes -f")
+eq(pager[10], "/path with spaces/100%.leaf", "buildPrettyPagerArgv preserves path with spaces")
+eq(pager[3]:find("read %-%-pretty", 1) ~= nil, true, "buildPrettyPagerArgv uses read --pretty")
+eq(pager[3]:find('LESS="" less', 1, true) ~= nil, true, "buildPrettyPagerArgv clears LESS env")
 
 -- formatPassage
 local p1 = interleaf.formatPassage({
@@ -121,14 +131,7 @@ local p3 = interleaf.formatPassage({
 })
 eq(p3.plain, "[52:15] So He will sprinkle [53:1] Who has believed", "formatPassage cross-chapter numbers")
 
--- findDetachedPretty & buildResumeRule
-local det = interleaf.findDetachedPretty({
-  blocks = {
-    { block_id = "block:1", label = "Interleaf · study.leaf", placement = "placed" },
-    { block_id = "block:2", label = "Interleaf · study.leaf", placement = "detached" },
-  },
-}, "Interleaf · study.leaf")
-eq(det and det.block_id, "block:2", "findDetachedPretty matches detached block")
+-- buildResumeRule
 eq(
   interleaf.buildResumeRule({ resume_dir = "~/study" }),
   {
