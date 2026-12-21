@@ -36,3 +36,9 @@ require("spawn").setup{
   key = "alt+cmd+n",
   -- agents = { "agy", "claude", "grok" },  -- picker order; cmds from handoff.AGENTS
 }
+
+-- Interleaf study pane + offline BSB passage pull. Option+Cmd+L, or
+-- "Interleaf: Open Study Pane" / "Interleaf: Pull Scripture Passage…".
+require("interleaf").setup{
+  key = "alt+cmd+l",
+}

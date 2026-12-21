@@ -12,6 +12,7 @@ Rex config and the scripts it loads. `~/.config/rex` on this Mac points at this 
 - `handoff.lua` captures the focused pane's live scrollback (`format` + `blob_read`) and bracketed-pastes it into another running agent pane or a freshly spawned agent split without auto-submitting. Shows only agents you've used by default, with a **List all agents…** view that auto-installs missing agents on first pick. Option+Cmd+A, or **Handoff Pane to Agent…**.
 - `spawn.lua` opens a new session on the focused computer and asks which agent to run — AGY, Claude, or Grok — starting a fresh thread in the focused pane's directory, then jumps to it. Option+Cmd+N, or **Spawn Agent…**.
 - `agents.lua` is the shared agent list — names, detection hints, install recipes, and the install-then-exec prelude — behind `handoff.lua` and `spawn.lua`. Edit it once, not twice.
+- `interleaf.lua` focuses an existing `Interleaf` pane (or opens `leaf` in a split/floating layer in the focused pane's working directory), pulls offline BSB passages via `leaf passage --json` to preview, paste, copy, or jump into the TUI, and registers `resume.trust.leaf`. Option+Cmd+L, or **Interleaf: Open Study Pane** / **Interleaf: Pull Scripture Passage…**.
 
 ## Tasks (mise)
 
@@ -32,6 +33,7 @@ lua skills.test.lua
 lua handoff.test.lua
 lua spawn.test.lua
 lua agents.test.lua
+lua interleaf.test.lua
 bun test skills-manager.test.js
 ```
 
