@@ -12,7 +12,7 @@ Rex config and the scripts it loads. `~/.config/rex` on this Mac points at this 
 - `handoff.lua` captures the focused pane's live scrollback (`format` + `blob_read`) and bracketed-pastes it into another running agent pane or a freshly spawned agent split without auto-submitting. Shows only agents you've used by default, with a **List all agents…** view that auto-installs missing agents on first pick. Option+Cmd+A, or **Handoff Pane to Agent…**.
 - `spawn.lua` opens a new session on the focused computer and asks which agent to run — AGY, Claude, or Grok — starting a fresh thread in the focused pane's directory, then jumps to it. Option+Cmd+N, or **Spawn Agent…**.
 - `agents.lua` is the shared agent list — names, detection hints, install recipes, and the install-then-exec prelude — behind `handoff.lua` and `spawn.lua`. Edit it once, not twice.
-- `interleaf.lua` opens `.leaf` files in `interleaf edit` (syntax-highlighted single-pane `.leaf` editor with live diagnostics, `Ctrl+S` save, `Ctrl+F` format, and `Ctrl+P` Raw ↔ Pretty toggle). Pressing `Option+Cmd+L` opens/focuses the editor, or toggles Raw ↔ Pretty when already inside it.
+- `interleaf.lua` opens `.leaf` files in a native WebKit overlay inside Rex (`interleaf edit --web` via `leaf browser --overlay`, or your browser otherwise) with `.leaf` syntax highlighting, native macOS editing (`Cmd+C`/`V`/`Z`/`S`), `Cmd+Shift+F` format, and a clickable `Raw | Pretty` toggle (`Cmd+E`). Option+Cmd+L, or **Interleaf: Open .leaf Editor**.
 
 ## Tasks (mise)
 

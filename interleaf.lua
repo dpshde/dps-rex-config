@@ -1,19 +1,18 @@
--- Interleaf for Rex: open a `.leaf` file in the built-in syntax-highlighted
--- editor (`interleaf edit`), and toggle Raw <-> Pretty with the same key.
+-- Interleaf for Rex: open a `.leaf` file in the native WebKit overlay editor
+-- (`interleaf edit --web`, rendered over the Rex pane via `leaf browser --overlay`)
+-- with `.leaf` syntax highlighting, macOS Cmd+C/V/Z/S editing, and a Raw <-> Pretty toggle.
 -- Zero external dependencies.
 
 local M = {}
 
 local TERMINAL = "com.superlogical.terminal"
 local SHELL = "com.superlogical.terminal.shell"
-local EXTRA_PATH = "$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
-local CTRL_P = "\16"
+local EXTRA_PATH = "$HOME/.local/share/mise/shims:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"
 
 local cfg = {
   bin = nil,
   file = nil,
   remote = false,
-  theme = "",
   pane_prefix = "Interleaf",
   key = "alt+cmd+l",
   resume = true,
@@ -128,12 +127,9 @@ function M.buildEditArgv(opts)
     argv[#argv + 1] = opts.file
   end
   argv[#argv + 1] = "edit"
+  argv[#argv + 1] = "--web"
   if opts.pretty then
     argv[#argv + 1] = "--pretty"
-  end
-  local theme = trim(opts.theme)
-  if theme ~= "" then
-    argv[#argv + 1] = "--theme=" .. theme
   end
   return argv
 end
@@ -206,15 +202,18 @@ local function detect_leaf_file(ctx, explicit_file, cwd, home, title)
   return nil
 end
 
-local function edit_or_toggle(ctx, args)
+local function open_editor(ctx, args)
   args = args or {}
+  if ctx and ctx.server ~= nil then
+    error("interleaf: WebKit overlay runs on this Mac; switch to a local Rex session to open it.", 0)
+  end
+
   local cur_id = ctx and ctx.block_id or nil
   local listed = rex.session.list_blocks{}
-  local cur_block, cur_win
+  local cur_win
   if type(listed) == "table" and type(listed.blocks) == "table" then
     for _, b in ipairs(listed.blocks) do
       if b.block_id == cur_id then
-        cur_block = b
         cur_win = b.window_id
         break
       end
@@ -222,14 +221,6 @@ local function edit_or_toggle(ctx, args)
   end
 
   local has_file_override = type(args.file) == "string" and trim(args.file) ~= ""
-
-  -- Already inside the Interleaf editor pane: send Ctrl+P to toggle Raw <-> Pretty in-place.
-  if cur_block and M.isEditorBlock(cur_block) and not has_file_override then
-    rex.block.call(TERMINAL, "write", { block_id = cur_id, data = CTRL_P })
-    return { toggled = true, block_id = cur_id }
-  end
-
-  -- Editor already open in this window: focus it.
   if not has_file_override then
     local existing = M.findEditorInWindow(listed, cur_win)
     if existing then
@@ -238,18 +229,16 @@ local function edit_or_toggle(ctx, args)
     end
   end
 
-  -- Open the syntax-highlighted `.leaf` editor.
   local cwd, home, title = focused_info(ctx)
   local file, why = detect_leaf_file(ctx, args.file, cwd, home, title)
   if why == "cancelled" then return end
 
   local label = M.paneLabel(file)
   local argv = M.buildEditArgv({
-    bin = (ctx and ctx.server ~= nil) and "" or (cfg.bin or ""),
+    bin = cfg.bin or "",
     file = file,
     remote = cfg.remote,
     pretty = args.pretty == true,
-    theme = args.theme or cfg.theme,
   })
   local options = { command = argv }
   if cwd and cwd ~= "" then options.cwd = cwd end
@@ -284,16 +273,15 @@ function M.setup(opts)
 
   rex.action{
     name = "interleaf_edit",
-    title = "Interleaf: Edit .leaf / Toggle Pretty",
-    description = "Open a `.leaf` file in the syntax-highlighted editor, or toggle Raw <-> Pretty when already focused in it.",
+    title = "Interleaf: Open .leaf Editor",
+    description = "Open a `.leaf` file in the native WebKit overlay editor (`interleaf edit --web`) with syntax highlighting and Raw <-> Pretty toggle.",
     category = "Interleaf",
-    keywords = "interleaf leaf editor syntax highlight raw pretty toggle",
+    keywords = "interleaf leaf editor webkit overlay syntax highlight raw pretty toggle",
     args = {
       file = "string?",
       pretty = "boolean?",
-      theme = "string?",
     },
-    run = edit_or_toggle,
+    run = open_editor,
   }
 
   if cfg.key and cfg.key ~= false and cfg.key ~= "" then

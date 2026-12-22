@@ -63,15 +63,14 @@ eq(found and found.block_id, "b3", "findEditorInWindow scopes to active window")
 local argv = interleaf.buildEditArgv({
   file = "/path with spaces/study.leaf",
   pretty = true,
-  theme = "paper",
 })
 eq(argv[1], "/bin/sh", "buildEditArgv invokes /bin/sh")
 eq(argv[2], "-lc", "buildEditArgv uses -lc")
 eq(argv[6], "-f", "buildEditArgv passes -f before subcommand")
 eq(argv[7], "/path with spaces/study.leaf", "buildEditArgv preserves path with spaces")
 eq(argv[8], "edit", "buildEditArgv invokes edit subcommand")
-eq(argv[9], "--pretty", "buildEditArgv passes --pretty")
-eq(argv[10], "--theme=paper", "buildEditArgv passes --theme")
+eq(argv[9], "--web", "buildEditArgv passes --web")
+eq(argv[10], "--pretty", "buildEditArgv passes --pretty")
 
 -- buildResumeRule
 eq(
