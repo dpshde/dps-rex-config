@@ -37,9 +37,8 @@ require("spawn").setup{
   -- agents = { "agy", "claude", "grok" },  -- picker order; cmds from handoff.AGENTS
 }
 
--- Interleaf `.leaf` Raw <-> Pretty in-place pane toggle + offline BSB passage pull.
--- Option+Cmd+L toggles raw/pretty; palette: "Interleaf: Toggle Raw / Pretty"
--- and "Interleaf: Pull Scripture Passage…".
+-- Interleaf syntax-highlighted `.leaf` editor + Raw <-> Pretty toggle.
+-- Option+Cmd+L opens the editor (or toggles Raw/Pretty when already in it).
 require("interleaf").setup{
   key = "alt+cmd+l",
 }

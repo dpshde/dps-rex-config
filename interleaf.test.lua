@@ -19,38 +19,6 @@ local function eq(actual, expected, name)
   print("FAIL " .. name .. "\n  actual   " .. tostring(actual) .. "\n  expected " .. tostring(expected))
 end
 
--- findInterleaf: prefers `interleaf` and never falls back to `leaf-reader`
-eq(
-  interleaf.findInterleaf("/custom/interleaf", "/Users/dps", function() return false end),
-  "/custom/interleaf",
-  "findInterleaf honors explicit bin"
-)
-eq(
-  interleaf.findInterleaf(nil, "/Users/dps", function(p) return p == "/Users/dps/.local/share/mise/shims/interleaf" end),
-  "/Users/dps/.local/share/mise/shims/interleaf",
-  "findInterleaf prefers interleaf shim"
-)
-eq(
-  interleaf.findInterleaf(
-    nil,
-    "/Users/dps",
-    function(p) return p == "/Users/dps/.local/bin/leaf" end,
-    function(p) return p == "/Users/dps/.local/bin/leaf" and "leaf-reader 2.4.0" or nil end
-  ),
-  nil,
-  "findInterleaf rejects leaf-reader binary"
-)
-eq(
-  interleaf.findInterleaf(
-    nil,
-    "/Users/dps",
-    function(p) return p == "/Users/dps/.local/bin/leaf" end,
-    function(p) return p == "/Users/dps/.local/bin/leaf" and "leaf 0.1.0 (Interleaf CLI/TUI)" or nil end
-  ),
-  "/Users/dps/.local/bin/leaf",
-  "findInterleaf accepts verified legacy Interleaf leaf binary"
-)
-
 -- paths, titles, and directory discovery
 eq(interleaf.pathFromPwd("file://mac.local/Users/dps/My%20Study"), "/Users/dps/My Study", "pathFromPwd decodes file URL")
 eq(
@@ -78,58 +46,32 @@ eq(
   "collectLeafFiles filters files and puts study.leaf first"
 )
 
--- labels & window preview lookup
+-- labels & window lookup
 eq(interleaf.paneLabel("/Users/dps/study/romans-8.leaf"), "Interleaf · romans-8.leaf", "paneLabel uses basename")
-eq(interleaf.isPrettyBlock({ label = "Interleaf · study.leaf" }), true, "isPrettyBlock matches label")
-eq(interleaf.isPrettyBlock({ label = "nvim" }), false, "isPrettyBlock leaves nvim raw")
-local found = interleaf.findPrettyInWindow({
+eq(interleaf.isEditorBlock({ label = "Interleaf · study.leaf" }), true, "isEditorBlock matches label")
+eq(interleaf.isEditorBlock({ label = "shell" }), false, "isEditorBlock ignores shell")
+local found = interleaf.findEditorInWindow({
   blocks = {
-    { block_id = "b1", window_id = "w1", label = "nvim", placement = "placed" },
+    { block_id = "b1", window_id = "w1", label = "shell", placement = "placed" },
     { block_id = "b2", window_id = "w2", label = "Interleaf · a.leaf", placement = "placed" },
     { block_id = "b3", window_id = "w1", label = "Interleaf · b.leaf", placement = "placed" },
   },
 }, "w1")
-eq(found and found.block_id, "b3", "findPrettyInWindow scopes to active window")
+eq(found and found.block_id, "b3", "findEditorInWindow scopes to active window")
 
--- pretty pager command builder
-local pager = interleaf.buildPrettyPagerArgv({
-  file = "/path with spaces/100%.leaf",
-  width = 76,
+-- buildEditArgv
+local argv = interleaf.buildEditArgv({
+  file = "/path with spaces/study.leaf",
+  pretty = true,
   theme = "paper",
 })
-eq(pager[1], "/bin/sh", "buildPrettyPagerArgv invokes /bin/sh")
-eq(pager[2], "-lc", "buildPrettyPagerArgv uses -lc")
-eq(pager[6], "Interleaf · 100%%.leaf", "buildPrettyPagerArgv escapes percent for less prompt")
-eq(pager[7], "76", "buildPrettyPagerArgv passes width")
-eq(pager[8], "paper", "buildPrettyPagerArgv passes theme")
-eq(pager[9], "-f", "buildPrettyPagerArgv passes -f")
-eq(pager[10], "/path with spaces/100%.leaf", "buildPrettyPagerArgv preserves path with spaces")
-eq(pager[3]:find("read %-%-pretty", 1) ~= nil, true, "buildPrettyPagerArgv uses read --pretty")
-eq(pager[3]:find('LESS="" less', 1, true) ~= nil, true, "buildPrettyPagerArgv clears LESS env")
-
--- formatPassage
-local p1 = interleaf.formatPassage({
-  ref = "JHN.3.16",
-  label = "John 3:16",
-  translation = "BSB",
-  startChapter = 3,
-  endChapter = 3,
-  verses = { { Ref = "JHN.3.16", Chapter = 3, Num = 16, Text = "For God so loved the world" } },
-})
-eq(p1.cited, "For God so loved the world — John 3:16 (BSB)", "formatPassage single verse cited")
-
-local p3 = interleaf.formatPassage({
-  ref = "ISA.52.15-53.1",
-  label = "Isaiah 52:15–53:1",
-  translation = "BSB",
-  startChapter = 52,
-  endChapter = 53,
-  verses = {
-    { Ref = "ISA.52.15", Chapter = 52, Num = 15, Text = "So He will sprinkle" },
-    { Ref = "ISA.53.1", Chapter = 53, Num = 1, Text = "Who has believed" },
-  },
-})
-eq(p3.plain, "[52:15] So He will sprinkle [53:1] Who has believed", "formatPassage cross-chapter numbers")
+eq(argv[1], "/bin/sh", "buildEditArgv invokes /bin/sh")
+eq(argv[2], "-lc", "buildEditArgv uses -lc")
+eq(argv[6], "-f", "buildEditArgv passes -f before subcommand")
+eq(argv[7], "/path with spaces/study.leaf", "buildEditArgv preserves path with spaces")
+eq(argv[8], "edit", "buildEditArgv invokes edit subcommand")
+eq(argv[9], "--pretty", "buildEditArgv passes --pretty")
+eq(argv[10], "--theme=paper", "buildEditArgv passes --theme")
 
 -- buildResumeRule
 eq(
